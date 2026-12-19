@@ -1,0 +1,278 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Znote;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        using var window = new MainWindow(args is ["--self-test"]);
+        Application.Run(window);
+        return window.ExitCode;
+    }
+}
+
+internal sealed class MainWindow : Form
+{
+    private const string Origin = "https://znote.invalid/";
+    private const string Home = Origin + "index.html";
+    private static readonly Assembly Resources = typeof(MainWindow).Assembly;
+    private readonly WebView2 web = new() { Dock = DockStyle.Fill };
+    private readonly SemaphoreSlim disk = new(1, 1);
+    private readonly string data;
+    private readonly bool testing;
+    private Folder? current;
+    private bool ready, closed;
+    private TaskCompletionSource<bool>? pendingClose;
+    public int ExitCode { get; private set; }
+
+    public MainWindow(bool testing)
+    {
+        this.testing = testing;
+        data = testing ? Directory.CreateTempSubdirectory("znote-check-").FullName
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Znote");
+        Text = "Znote";
+        Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        MinimumSize = new Size(760, 520);
+        var screen = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1280, 800);
+        Size = new Size(Math.Min(1350, screen.Width * 9 / 10), Math.Min(920, screen.Height * 9 / 10));
+        StartPosition = FormStartPosition.CenterScreen;
+        Controls.Add(web);
+        Shown += Initialize;
+        FormClosing += Finish;
+        if (testing) ExitCode = 1;
+    }
+
+    private async void Initialize(object? sender, EventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(data);
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView"));
+            await web.EnsureCoreWebView2Async(environment);
+            var core = web.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsWebMessageEnabled = true;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.NewWindowRequested += (_, args) => args.Handled = true;
+            core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
+            core.NavigationStarting += (_, args) => args.Cancel = args.Uri != Home || ready;
+            core.DownloadStarting += (_, args) => args.Cancel = true;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                var type = args.Request.Uri switch
+                {
+                    Home => "text/html",
+                    Origin + "app.js" => "text/javascript",
+                    Origin + "app.css" => "text/css",
+                    _ => null
+                };
+                if (type == null)
+                {
+                    args.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                    return;
+                }
+                var file = args.Request.Uri[Origin.Length..];
+                var content = Resources.GetManifestResourceStream("web/" + file)
+                    ?? throw new InvalidDataException("缺少界面文件 " + file);
+                args.Response = environment.CreateWebResourceResponse(content, 200, "OK",
+                    $"Content-Type: {type}; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+            };
+            core.WebMessageReceived += Receive;
+            core.DocumentTitleChanged += (_, _) => Text = core.DocumentTitle;
+            core.Navigate(Home);
+            if (testing) await SelfTest(core);
+        }
+        catch (Exception error)
+        {
+            if (!testing)
+            {
+                var reason = error is WebView2RuntimeNotFoundException
+                    ? "请安装 Microsoft Edge WebView2 运行时后重新打开 Znote。"
+                    : error.Message;
+                MessageBox.Show(this, reason, "无法启动 Znote", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            else Console.Error.WriteLine(error);
+            ExitCode = 1;
+            closed = true;
+            Close();
+        }
+    }
+
+    private string SamplePath => Path.Combine(data, "我的笔记");
+
+    private void SeedNotes()
+    {
+        if (Directory.Exists(SamplePath)) return;
+        var staging = Directory.CreateDirectory(Path.Combine(data, "samples-" + Guid.NewGuid().ToString("N")));
+        // Copy only the embedded examples, never merge them into a user's folder.
+        foreach (var name in Resources.GetManifestResourceNames())
+        {
+            var key = name.Replace('\\', '/');
+            if (!key.StartsWith("samples/", StringComparison.Ordinal)) continue;
+            var path = Path.Combine(staging.FullName, key["samples/".Length..]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var source = Resources.GetManifestResourceStream(name)!;
+            using var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            source.CopyTo(destination);
+        }
+        Directory.Move(staging.FullName, SamplePath);
+    }
+
+    private object Activate(string? selected, bool restore)
+    {
+        var last = Path.Combine(data, "last-folder.txt");
+        Folder? folder = null;
+        if (restore && File.Exists(last))
+        {
+            try { folder = new Folder(File.ReadAllText(last)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        if (selected != null) folder = new Folder(selected);
+        if (folder == null)
+        {
+            SeedNotes();
+            folder = new Folder(SamplePath);
+        }
+        File.WriteAllText(last, folder.Root);
+        current = folder;
+        return new { name = new DirectoryInfo(folder.Root).Name, id = folder.Root, token = folder.Token,
+            sample = string.Equals(folder.Root, SamplePath, StringComparison.OrdinalIgnoreCase) };
+    }
+
+    private async Task<object?> Dispatch(Request message)
+    {
+        string? selected = null;
+        if (message.Action == "pick")
+        {
+            using var picker = new FolderBrowserDialog { Description = "打开文件夹", UseDescriptionForTitle = true };
+            if (picker.ShowDialog(this) != DialogResult.OK) return null;
+            selected = picker.SelectedPath;
+        }
+        if (message.Action == "link")
+        {
+            if (!Uri.TryCreate(message.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+                throw new IOException("只支持网页链接。");
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            return true;
+        }
+
+        await disk.WaitAsync();
+        try
+        {
+            if (message.Action is "start" or "pick" or "sample")
+            {
+                var result = await Task.Run(() => Activate(selected, message.Action == "start"));
+                ready = true;
+                return result;
+            }
+            var folder = current ?? throw new IOException("请先打开文件夹。");
+            if (message.Token != folder.Token) throw new IOException("已切换文件夹。");
+            if (message.Action == "reveal")
+            {
+                var file = folder.Resolve(message.Path);
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = false });
+                return true;
+            }
+            return await Task.Run(() => folder.Perform(message));
+        }
+        finally { disk.Release(); }
+    }
+
+    private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (args.Source != Home) return;
+        Request? request;
+        try { request = JsonSerializer.Deserialize<Request>(args.WebMessageAsJson, JsonSerializerOptions.Web); }
+        catch (JsonException) { return; }
+        if (request == null) return;
+        if (request.Action == "closed")
+        {
+            pendingClose?.TrySetResult(request.Saved);
+            return;
+        }
+
+        // Leave WebView2's event callback before showing a native modal dialog.
+        await Task.Yield();
+        object? value = null;
+        string? error = null;
+        try { value = await Dispatch(request); }
+        catch (Exception ex) { error = ex.Message; }
+        if (!IsDisposed && !closed)
+            web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id = request.Id, value, error },
+                JsonSerializerOptions.Web));
+    }
+
+    private async void Finish(object? sender, FormClosingEventArgs args)
+    {
+        if (closed || !ready) return;
+        args.Cancel = true;
+        if (pendingClose != null) return;
+        pendingClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            web.CoreWebView2.PostWebMessageAsJson("""{"command":"close"}""");
+            closed = await pendingClose.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (Exception)
+        {
+            closed = testing || MessageBox.Show(this, "无法确认文件已保存，仍要退出吗？", "Znote",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+        finally { pendingClose = null; }
+        if (closed) BeginInvoke(Close);
+    }
+
+    // Run the published executable on a Windows runner with an isolated data directory.
+    private async Task SelfTest(CoreWebView2 core)
+    {
+        for (var i = 0; i < 120; ++i)
+        {
+            await Task.Delay(250);
+            if (!ready) continue;
+            var ok = await core.ExecuteScriptAsync("""
+                document.querySelector('.ProseMirror h1')?.textContent === '京都散步计划'
+                  && document.querySelector('.ProseMirror img')?.naturalWidth > 0
+                  && document.querySelector('.row.current') !== null
+                """);
+            if (ok != "true") continue;
+            var changed = await core.ExecuteScriptAsync("""
+                (() => {
+                    const h = document.querySelector('.ProseMirror h1');
+                    const selection = getSelection();
+                    h.parentNode.focus();
+                    selection.collapse(h.firstChild, h.firstChild.length);
+                    return document.execCommand('insertText', false, ' ZnoteCI');
+                })()
+                """);
+            if (changed != "true") throw new IOException("编辑器未接受输入。");
+            await Task.Delay(100);
+            Close();
+            return;
+        }
+        throw new IOException("未能加载示例目录、Markdown 或本地图片。");
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (testing)
+        {
+            var note = Path.Combine(SamplePath, "旅行手记", "京都散步计划.md");
+            if (File.Exists(note) && File.ReadAllText(note).Contains("京都散步计划 ZnoteCI")) ExitCode = 0;
+        }
+        base.OnFormClosed(e);
+    }
+}

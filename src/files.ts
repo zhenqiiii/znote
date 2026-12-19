@@ -1,0 +1,194 @@
+import { native as host } from './platform'
+export type Entry = { path: string; dir: boolean }
+export type FileData =
+  | { kind: 'text'; content: string; version: string; size: number }
+  | { kind: 'image'; content: string; size: number }
+  | { kind: 'other'; size: number }
+export type Folder = {
+  name: string
+  id: string
+  sample: boolean
+  list(path: string, hidden: boolean): Promise<Entry[]>
+  read(path: string): Promise<FileData>
+  write(path: string, text: string, version: string): Promise<string>
+  create(path: string, data: { dir?: boolean; text?: string; image?: string }): Promise<void>
+  rename?(path: string, name: string): Promise<void>
+  reveal?(path: string): Promise<void>
+}
+type NativeFolder = { name: string; id: string; sample: boolean; token: string }
+type Directory = FileSystemDirectoryHandle
+declare global {
+  interface Window {
+    webkit?: { messageHandlers?: { znote?: { postMessage(body: unknown): Promise<unknown> } } }
+    showDirectoryPicker?: (args: { mode: 'readwrite' }) => Promise<Directory>
+    znoteCommand?: (key: string) => void
+    znoteClose?: () => Promise<boolean>
+  }
+}
+
+export const base = (path: string) => path.split('/').pop() || ''
+export const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+export const join = (dir: string, name: string) => (dir ? dir + '/' + name : name)
+export const ext = (path: string) => base(path).split('.').pop()?.toLowerCase() ?? ''
+export const isNote = (path: string) => /\.(md|markdown|mdown)$/i.test(path)
+export const isImage = (path: string) => /\.(jpe?g|gif|png|bmp|webp|avif)$/i.test(path)
+export const example = '旅行手记/京都散步计划.md'
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+export function relativePath(note: string, href: string) {
+  if (!href || /^(?:[a-z][\w+.-]*:|\/|#)/i.test(href)) return
+  const parts = parent(note).split('/').filter(Boolean)
+  try {
+    for (const part of decodeURIComponent(href.split(/[?#]/)[0]).split('/')) {
+      if (!part || part === '.') continue
+      if (part === '..') {
+        if (!parts.pop()) return
+      } else parts.push(part)
+    }
+    return parts.join('/')
+  } catch {
+    return
+  }
+}
+
+export async function resolveImage(folder: Folder, note: string, src: string) {
+  const path = relativePath(note, src)
+  if (!path || !isImage(path)) return
+  const data = await folder.read(path)
+  if (data.kind === 'image') return data.content
+}
+
+export function asDataURL(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+export async function openFolder(action: 'start' | 'pick' | 'sample'): Promise<Folder | null> {
+  const native = host
+  if (native) {
+    const root = (await native.postMessage({ action })) as NativeFolder | null
+    if (!root) return null
+    const send = <T>(action: string, path: string, args = {}) =>
+      native.postMessage({ action, path, token: root.token, ...args }) as Promise<T>
+    return {
+      ...root,
+      list: (path, hidden) => send('list', path, { hidden }),
+      read: (path) => send('read', path),
+      write: (path, text, version) => send('write', path, { text, version }),
+      create: (path, data) => send('create', path, data),
+      rename: (path, name) => send('rename', path, { name }),
+      reveal: (path) => send('reveal', path),
+    }
+  }
+  if (action === 'pick') {
+    if (!window.showDirectoryPicker) throw new Error('在桌面版 Znote 或电脑版 Chrome 中打开本地文件夹。')
+    try {
+      return browserFolder(await window.showDirectoryPicker({ mode: 'readwrite' }), false)
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return null
+      throw e
+    }
+  }
+  const storage = await navigator.storage.getDirectory()
+  const dir = await storage.getDirectoryHandle('我的笔记', { create: true })
+  if (!(await storage.getFileHandle('initialized').catch(() => null))) {
+    const paths: string[] = await (await fetch('samples.json')).json()
+    await Promise.all(
+      paths.map(async (path) => {
+        let current = dir
+        for (const name of parent(path).split('/').filter(Boolean)) {
+          current = await current.getDirectoryHandle(name, { create: true })
+        }
+        if (await current.getFileHandle(base(path)).catch(() => null)) return
+        const response = await fetch('samples/' + path)
+        if (!response.ok) throw new Error('无法读取示例。')
+        const file = await current.getFileHandle(base(path), { create: true })
+        await writeBlob(file, await response.blob())
+      }),
+    )
+    await storage.getFileHandle('initialized', { create: true })
+  }
+  return browserFolder(dir as Directory, true)
+}
+
+async function writeBlob(file: FileSystemFileHandle, data: Blob | string) {
+  const stream = await file.createWritable()
+  await stream.write(data)
+  await stream.close()
+}
+
+function browserFolder(root: Directory, sample: boolean): Folder {
+  async function directory(path: string) {
+    let dir = root
+    for (const name of path.split('/').filter(Boolean))
+      dir = (await dir.getDirectoryHandle(name)) as Directory
+    return dir
+  }
+  async function handle(path: string) {
+    return (await directory(parent(path))).getFileHandle(base(path))
+  }
+  const version = async (f: Blob) =>
+    btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))))
+  return {
+    id: sample ? 'demo' : crypto.randomUUID(),
+    name: root.name,
+    sample,
+    async list(path, hidden) {
+      const items: Entry[] = []
+      for await (const e of (await directory(path)).values()) {
+        if (hidden || !e.name.startsWith('.'))
+          items.push({ path: join(path, e.name), dir: e.kind === 'directory' })
+      }
+      return items
+    },
+    async read(path) {
+      const file = await (await handle(path)).getFile()
+      const { size } = file
+      if (isImage(path) && size <= 24 * 1024 * 1024)
+        return { kind: 'image', content: await asDataURL(file), size }
+      if (size <= 4 * 1024 * 1024) {
+        const buffer = await file.arrayBuffer()
+        let text: string | undefined
+        try {
+          text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer)
+        } catch {
+          /* binary */
+        }
+        if (text != null && !text.includes('\0'))
+          return { kind: 'text', content: text, version: await version(file), size }
+      }
+      return { kind: 'other', size }
+    },
+    async write(path, text, prev) {
+      const file = await handle(path)
+      if ((await version(await file.getFile())) !== prev)
+        throw new Error('文件已被其他程序修改，已暂停保存。')
+      const blob = new Blob([text])
+      if (blob.size > 4 * 1024 * 1024) throw new Error('文件超过 4 MB，请缩短内容后保存。')
+      await writeBlob(file, blob)
+      return version(blob)
+    },
+    async create(path, data) {
+      const dir = await directory(parent(path))
+      const name = base(path)
+      for await (const item of dir.values()) {
+        if (item.name.toLowerCase() === name.toLowerCase()) throw new Error('这个名字已被使用，请换一个。')
+      }
+      if (data.dir) {
+        await dir.getDirectoryHandle(name, { create: true })
+        return
+      }
+      const file = await dir.getFileHandle(name, { create: true })
+      await writeBlob(
+        file,
+        data.image
+          ? new Blob([Uint8Array.from(atob(data.image), (c) => c.charCodeAt(0))])
+          : (data.text ?? ''),
+      )
+    },
+  }
+}

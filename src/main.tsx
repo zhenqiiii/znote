@@ -1,0 +1,565 @@
+import { native, macHost, revealLabel, shortcut } from './platform'
+import { useEffect, useReducer, useRef, useState, type MouseEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  Ellipsis,
+  FilePlus2,
+  FolderOpen,
+  ListTree,
+  PanelLeft,
+  Pencil,
+  RotateCw,
+  Save,
+  Star,
+  X,
+} from 'lucide-react'
+import { LocalDoc } from './document'
+import { base, errorText, example, isNote, join, openFolder, parent, type Folder } from './files'
+import { requiresPreview } from './markdown'
+import { Pane } from './Pane'
+import { FileIcon, Sidebar } from './Sidebar'
+import { Menu, Modal, Tool } from './ui'
+import './style.css'
+
+type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
+type History = { paths: string[]; index: number }
+const initial: History = { paths: [], index: -1 }
+
+function get<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem('znote:' + key) || 'null') ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function put(key: string, value: unknown) {
+  try {
+    localStorage.setItem('znote:' + key, JSON.stringify(value))
+  } catch {
+    /* private browser */
+  }
+}
+
+function App() {
+  const [folder, setFolder] = useState<Folder>()
+  const [doc, setDoc] = useState<LocalDoc>()
+  const [, redraw] = useReducer((v) => v + 1, 0)
+  const [history, nav] = useState(initial)
+  const [dir, selectDir] = useState('')
+  const [stars, setStars] = useState<string[]>([])
+  const [refresh, refreshTree] = useReducer((v) => v + 1, 0)
+  const [collapsed, collapse] = useState(false)
+  const [outline, showOutline] = useState(false)
+  const [hidden, setHidden] = useState(get('hidden', false))
+  const [zoom, setZoom] = useState<number>(get('zoom', 100))
+  const [width, setWidth] = useState<number>(get('width', 260))
+  const [more, setMore] = useState(false)
+  const [modal, dialog] = useState<Action>()
+  const [formError, invalid] = useState('')
+  const [toast, message] = useState('')
+  const [busy, setBusy] = useState(false)
+  const lock = useRef(false)
+  const search = useRef<HTMLInputElement>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const path = doc?.path || ''
+  const favorite = stars.includes(path)
+  const activeName = base(path)
+  const folders = parent(path).split('/').filter(Boolean)
+  const notify = (text: string) => {
+    clearTimeout(timer.current)
+    message(text)
+    timer.current = window.setTimeout(() => message(''), 4000)
+  }
+  const begin = () => {
+    if (lock.current) return false
+    setBusy(true)
+    lock.current = true
+    return true
+  }
+  const end = () => {
+    lock.current = false
+    setBusy(false)
+  }
+  const changeStars = (paths: string[]) => {
+    setStars(paths)
+    put('stars:' + folder?.id, paths)
+  }
+  const star = (p: string) =>
+    changeStars(stars.includes(p) ? stars.filter((item) => item !== p) : [...stars, p])
+
+  async function load(root: Folder, p: string) {
+    const data = await root.read(p)
+    const next = new LocalDoc(root, p, data, redraw)
+    if (next.mode === 'rich') {
+      try {
+        if (requiresPreview(next.text)) next.mode = 'preview'
+      } catch {
+        next.mode = 'source'
+      }
+    }
+    setDoc(next)
+    selectDir('')
+    put('last:' + root.id, p)
+    document.title = base(p) + ' · Znote'
+  }
+
+  async function navigate(p: string, index?: number, force = false) {
+    if (!folder || !begin()) return
+    try {
+      if (!force && doc?.dirty && !(await doc.flush())) return
+      await load(folder, p)
+      if (index != null) nav({ ...history, index })
+      else if (p !== path) {
+        const paths = [...history.paths.slice(0, history.index + 1), p].slice(-80)
+        nav({ paths, index: paths.length - 1 })
+      }
+    } catch (e) {
+      if (force) {
+        setDoc(undefined)
+        selectDir('')
+      }
+      notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+
+  async function activate(action: 'pick' | 'sample' | 'start') {
+    if (!begin()) return
+    try {
+      if (doc?.dirty && !(await doc.flush())) return
+      const root = await openFolder(action)
+      if (!root) return
+      setFolder(root)
+      setDoc(undefined)
+      selectDir('')
+      nav(initial)
+      collapse(false)
+      setStars(get('stars:' + root.id, root.sample ? ['工作记录/每周计划.md', '读书笔记/阅读清单.md'] : []))
+      document.title = root.name + ' · Znote'
+      const last = get('last:' + root.id, root.sample ? example : '')
+      if (last) {
+        try {
+          await load(root, last)
+          nav({ paths: [last], index: 0 })
+        } catch {
+          put('last:' + root.id, '')
+        }
+      }
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+
+  const ask = (type: Action['type'], dest = dir || parent(path), p?: string) => {
+    invalid('')
+    dialog({ type, dir: dest, path: p })
+  }
+
+  async function submit(value: string, location?: string) {
+    if (!folder || !modal || !begin()) return
+    const { type, path: old } = modal
+    const target = location ?? modal.dir
+    try {
+      let name = value.trim()
+      if (!name || /[/:\0]/.test(name) || /^\.{1,2}$/.test(name))
+        throw new Error('请输入有效名称，不能包含斜杠或冒号。')
+      if (type === 'file' || ((type === 'rename' || type === 'copy') && isNote(old || path))) {
+        if (!/\.md$/i.test(name) && !(type === 'rename' && isNote(name))) name += '.md'
+        if (name.toLowerCase() === '.md') throw new Error('请填写笔记名称。')
+      }
+      if (type !== 'copy' && doc?.dirty && !(await doc.flush())) {
+        dialog(undefined)
+        return
+      }
+      const dest = join(target, name)
+      if (type === 'rename' && old && folder.rename) {
+        if (dest === old) {
+          dialog(undefined)
+          return
+        }
+        await folder.rename(old, name)
+        const move = (p: string) => (p === old || p.startsWith(old + '/') ? dest + p.slice(old.length) : p)
+        changeStars(stars.map(move))
+        nav({ ...history, paths: history.paths.map(move) })
+        selectDir(move(dir))
+        if (doc && move(path) !== path) {
+          doc.path = move(path)
+          put('last:' + folder.id, doc.path)
+          redraw()
+          await load(folder, doc.path)
+        }
+      } else if (type === 'folder') {
+        await folder.create(dest, { dir: true })
+        selectDir(dest)
+      } else {
+        await folder.create(dest, { text: type === 'copy' ? doc?.raw() : '' })
+        await load(folder, dest)
+        const paths = [...history.paths.slice(0, history.index + 1), dest]
+        nav({ paths, index: paths.length - 1 })
+      }
+      refreshTree()
+      dialog(undefined)
+    } catch (e) {
+      invalid(errorText(e))
+    } finally {
+      end()
+    }
+  }
+
+  const save = async () => {
+    if (doc && doc.data.kind === 'text' && (await doc.flush())) notify('已保存到本地')
+  }
+  useEffect(() => {
+    void activate('start')
+  }, [])
+  useEffect(() => {
+    const command = (key: string) => {
+      if (modal || lock.current || document.querySelector('dialog[open]')) return
+      if (key === 'o') void activate('pick')
+      if (key === 'n' && folder) ask('file')
+      if (key === 's') void save()
+      if (key === 'p') {
+        collapse(false)
+        requestAnimationFrame(() => {
+          search.current?.focus()
+          search.current?.select()
+        })
+      }
+      if (key === '[' && history.index > 0) void navigate(history.paths[history.index - 1], history.index - 1)
+      if (key === ']' && history.index + 1 < history.paths.length)
+        void navigate(history.paths[history.index + 1], history.index + 1)
+    }
+    const handleShortcut = (e: KeyboardEvent) => {
+      if (
+        (!e.metaKey && !e.ctrlKey) ||
+        e.isComposing ||
+        e.shiftKey ||
+        !['n', 'p', 's', 'o', '[', ']'].includes(e.key)
+      )
+        return
+      e.preventDefault()
+      command(e.key)
+    }
+    const close = () => (doc?.dirty ? doc.flush() : Promise.resolve(true))
+    const unload = (e: BeforeUnloadEvent) => {
+      if (doc?.dirty) {
+        e.preventDefault()
+        e.returnValue = true
+        void doc.flush()
+      }
+    }
+    window.znoteCommand = command
+    window.znoteClose = close
+    window.addEventListener('keydown', handleShortcut)
+    if (!native) window.addEventListener('beforeunload', unload)
+    return () => {
+      window.removeEventListener('keydown', handleShortcut)
+      window.removeEventListener('beforeunload', unload)
+    }
+  })
+
+  const drag = (e: MouseEvent) => {
+    if (
+      e.button !== 0 ||
+      !macHost ||
+      !(e.target as Element).closest('[data-drag]') ||
+      (e.target as Element).closest('button,input,.menu')
+    )
+      return
+    void macHost.postMessage({ action: 'drag' })
+  }
+  const zoomTo = (n: number) => {
+    setZoom(n)
+    put('zoom', n)
+  }
+  const title =
+    modal &&
+    {
+      file: '新建笔记',
+      folder: '新建文件夹',
+      rename: '重命名',
+      copy: '另存副本',
+      discard: '放弃未保存的更改？',
+    }[modal.type]
+  const suggested = modal?.path
+    ? base(modal.path)
+    : modal?.type === 'copy'
+      ? activeName.replace(/(\.[^.]+)?$/, ' 副本$1')
+      : ''
+  const hide = collapsed || !folder
+  return (
+    <div
+      className={'app' + (macHost ? ' mac' : '') + (hide ? ' collapsed' : '')}
+      onMouseDown={drag}
+      style={{ '--sidebar': width + 'px' } as React.CSSProperties}
+      aria-busy={busy}
+    >
+      {folder && (
+        <Sidebar
+          key={folder.id}
+          folder={folder}
+          active={path}
+          refresh={refresh}
+          hidden={hidden}
+          defaultDir={dir}
+          selectDir={selectDir}
+          open={navigate}
+          pick={(sample) => activate(sample ? 'sample' : 'pick')}
+          collapse={() => collapse(true)}
+          refreshTree={refreshTree}
+          star={star}
+          stars={stars}
+          toggleHidden={() => {
+            put('hidden', !hidden)
+            setHidden(!hidden)
+          }}
+          create={(dir, type, path) => ask(type, dir, path)}
+          search={search}
+        />
+      )}
+      {!hide && (
+        <div
+          className="resize"
+          onDoubleClick={() => {
+            setWidth(260)
+            put('width', 260)
+          }}
+          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId))
+              setWidth(Math.max(205, Math.min(e.clientX, 410, window.innerWidth * 0.42)))
+          }}
+          onPointerUp={() => put('width', width)}
+        />
+      )}
+      <main>
+        <div className="top" data-drag>
+          {hide && folder && <Tool label="展开侧边栏" icon={PanelLeft} onClick={() => collapse(false)} />}
+          <Tool
+            icon={ArrowLeft}
+            label={'后退 (' + shortcut('[') + ')'}
+            disabled={history.index <= 0}
+            onClick={() => navigate(history.paths[history.index - 1], history.index - 1)}
+          />
+          <Tool
+            icon={ArrowRight}
+            label={'前进 (' + shortcut(']') + ')'}
+            disabled={history.index + 1 >= history.paths.length}
+            onClick={() => navigate(history.paths[history.index + 1], history.index + 1)}
+          />
+          <div className="crumbs" title={path} data-drag>
+            {folder && <span className="root-name">{folder.name}</span>}
+            {folders.map((f, i) => (
+              <span key={i}>
+                <ChevronRight />
+                {f}
+              </span>
+            ))}
+            {path && (
+              <span className="current-crumb">
+                <ChevronRight />
+                <FileIcon path={path} size={15} />
+                <b>{activeName}</b>
+              </span>
+            )}
+          </div>
+          {doc && (
+            <>
+              {doc.data.kind === 'text' && (
+                <button
+                  className={'save-text' + (doc.error ? ' failed' : '')}
+                  title={'保存到本地 (' + shortcut('S') + ')'}
+                  onClick={save}
+                >
+                  {doc.error ? <CircleAlert /> : doc.dirty ? <Save /> : <CheckCircle2 />}
+                  <span>
+                    {doc.error ? '保存失败' : doc.saving ? '保存中' : doc.dirty ? '未保存' : '已保存'}
+                  </span>
+                </button>
+              )}
+              <Tool
+                icon={Star}
+                label={favorite ? '取消收藏' : '收藏'}
+                className={favorite ? 'starred' : ''}
+                onClick={() => star(path)}
+                size={18}
+              />
+              {isNote(path) && doc.mode !== 'source' && (
+                <Tool
+                  icon={ListTree}
+                  label="文档大纲"
+                  on={outline}
+                  onClick={() => showOutline(!outline)}
+                  size={18}
+                />
+              )}
+              <div className="pop">
+                <Tool label="更多操作" icon={Ellipsis} size={19} onClick={() => setMore(!more)} />
+                {more && (
+                  <Menu className="right" close={() => setMore(false)}>
+                    {doc.data.kind === 'text' && (
+                      <>
+                        <button onClick={save}>
+                          <Save />
+                          保存<kbd>{shortcut('S')}</kbd>
+                        </button>
+                        <button onClick={() => ask('copy', parent(path))}>
+                          <Copy />
+                          另存副本
+                        </button>
+                      </>
+                    )}
+                    {folder?.rename && (
+                      <button onClick={() => ask('rename', parent(path), path)}>
+                        <Pencil />
+                        重命名
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        void navigate(path)
+                        refreshTree()
+                      }}
+                    >
+                      <RotateCw />
+                      重新读取
+                    </button>
+                    {folder?.reveal && (
+                      <button onClick={() => folder.reveal?.(path)}>
+                        <ArrowUpRight />
+                        {revealLabel}
+                      </button>
+                    )}
+                    <hr />
+                    <button onClick={() => void activate('pick')}>
+                      <FolderOpen />
+                      打开文件夹…<kbd>{shortcut('O')}</kbd>
+                    </button>
+                  </Menu>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        {doc ? (
+          <Pane
+            key={doc.id}
+            doc={doc}
+            open={navigate}
+            notify={notify}
+            refresh={refreshTree}
+            copy={() => ask('copy', parent(path))}
+            discard={() => ask('discard')}
+            outline={outline}
+            closeOutline={() => showOutline(false)}
+            zoom={zoom}
+            zoomTo={zoomTo}
+          />
+        ) : (
+          !busy && (
+            <div className="blank">
+              <FolderOpen size={40} />
+              <h2>{folder?.name || 'Znote'}</h2>
+              <p>{folder ? '从左侧打开一个文件，或新建 Markdown 笔记。' : '选择一个文件夹来存放笔记。'}</p>
+              {folder && (
+                <button className="primary" onClick={() => ask('file')}>
+                  <FilePlus2 />
+                  新建笔记
+                </button>
+              )}
+              <button onClick={() => activate('pick')}>
+                <FolderOpen />
+                打开文件夹
+              </button>
+            </div>
+          )
+        )}
+      </main>
+      {busy && <div className="busy" />}
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast}</span>
+          <Tool label="关闭提示" icon={X} size={14} onClick={() => message('')} />
+        </div>
+      )}
+      {modal && title && (
+        <Modal title={title} close={() => dialog(undefined)}>
+          {modal.type === 'discard' ? (
+            <>
+              <p>将重新打开磁盘上的「{activeName}」。当前未保存的内容会丢失。</p>
+              <footer>
+                <button onClick={() => dialog(undefined)}>取消</button>
+                <button
+                  className="danger"
+                  onClick={() => {
+                    dialog(undefined)
+                    void navigate(path, undefined, true)
+                  }}
+                >
+                  放弃更改
+                </button>
+              </footer>
+            </>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const fields = new FormData(e.currentTarget)
+                void submit(String(fields.get('name')), fields.get('location') as string | undefined)
+              }}
+            >
+              {modal.dir && modal.type !== 'rename' ? (
+                <select name="location" defaultValue={modal.dir} aria-label="保存位置">
+                  <option value="">{folder?.name}（根目录）</option>
+                  {modal.dir.split('/').map((_, i) => {
+                    const path = modal.dir
+                      .split('/')
+                      .slice(0, i + 1)
+                      .join('/')
+                    return (
+                      <option key={path} value={path}>
+                        {join(folder?.name || '', path)}
+                      </option>
+                    )
+                  })}
+                </select>
+              ) : (
+                <p>{join(folder?.name || '', modal.dir) || '/'}</p>
+              )}
+              <input
+                name="name"
+                aria-label="名称"
+                defaultValue={suggested}
+                autoComplete="off"
+                placeholder={modal.type === 'file' ? '笔记名称，自动添加 .md' : '名称'}
+              />
+              {formError && <p className="warning">{formError}</p>}
+              <footer>
+                <button type="button" onClick={() => dialog(undefined)}>
+                  取消
+                </button>
+                <button className="primary" disabled={busy}>
+                  <Check size={15} />
+                  {modal.type === 'rename' ? '确定' : modal.type === 'copy' ? '保存' : '创建'}
+                </button>
+              </footer>
+            </form>
+          )}
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

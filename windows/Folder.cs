@@ -1,0 +1,171 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Znote;
+
+internal sealed record Request(int Id, string Action, string Path = "", string? Token = null,
+    string? Version = null, string? Text = null, string? Image = null, string? Name = null,
+    bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false);
+
+internal sealed record Entry(string Path, bool Dir);
+internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
+
+internal sealed class Folder
+{
+    private const int TextLimit = 4 * 1024 * 1024;
+    private const int ImageLimit = 24 * 1024 * 1024;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static readonly string[] Images = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp"];
+    private static readonly HashSet<string> Devices = new(StringComparer.OrdinalIgnoreCase)
+        { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" };
+    public string Root { get; }
+    public string Token { get; } = Guid.NewGuid().ToString("N");
+
+    public Folder(string location)
+    {
+        Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(location));
+        if (!Directory.Exists(Root)) throw new DirectoryNotFoundException("找不到文件夹，请重新选择。");
+        using var files = Directory.EnumerateFileSystemEntries(Root).GetEnumerator();
+        files.MoveNext();
+    }
+
+    private static void CheckName(string name)
+    {
+        var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+        if (string.IsNullOrEmpty(name) || name.EndsWith('.') || name.EndsWith(' ') ||
+            name.IndexOfAny(['\\','/',':','*','?','"','<','>','|']) >= 0 || name.Any(char.IsControl) ||
+            Devices.Contains(stem) || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT"))
+              && "0123456789¹²³".Contains(stem[3])))
+            throw new IOException("文件名无效，或是 Windows 保留名称。");
+    }
+
+    // The shared editor always uses forward slashes, including on Windows.
+    public string Resolve(string path, bool create = false)
+    {
+        if (path == "" && !create) return Root;
+        var parts = path.Split('/');
+        var full = Root;
+        for (var i = 0; i < parts.Length; ++i)
+        {
+            CheckName(parts[i]);
+            full = Path.Combine(full, parts[i]);
+            if (create && i == parts.Length - 1)
+            {
+                if (File.Exists(full) || Directory.Exists(full) || new FileInfo(full).LinkTarget != null)
+                    throw new IOException("这个名字已被使用，请换一个。");
+            }
+            else if (File.GetAttributes(full).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("无法通过链接访问文件，请打开链接指向的文件夹。");
+        }
+        return full;
+    }
+
+    private Entry[] List(string path, bool hidden) =>
+        new DirectoryInfo(Resolve(path)).EnumerateFileSystemInfos()
+            .Where(f => hidden || (!f.Name.StartsWith('.') && !f.Attributes.HasFlag(FileAttributes.Hidden)))
+            .Select(f => new Entry(path == "" ? f.Name : path + "/" + f.Name,
+                f is DirectoryInfo && !f.Attributes.HasFlag(FileAttributes.ReparsePoint))).ToArray();
+
+    private static string Version(byte[] data) => Convert.ToBase64String(SHA256.HashData(data));
+
+    private Document Read(string path)
+    {
+        var file = new FileInfo(Resolve(path));
+        var size = file.Length;
+        var ext = file.Extension.ToLowerInvariant();
+        if (Images.Contains(ext) && size <= ImageLimit)
+        {
+            var type = ext == ".jpg" ? "jpeg" : ext[1..];
+            return new("image", size, $"data:image/{type};base64,{Convert.ToBase64String(File.ReadAllBytes(file.FullName))}");
+        }
+
+        if (size > TextLimit) return new("other", size);
+        var data = File.ReadAllBytes(file.FullName);
+        if (data.Contains((byte)0)) return new("other", size);
+        try { return new("text", size, Utf8.GetString(data), Version(data)); }
+        catch (DecoderFallbackException) { return new("other", size); }
+    }
+
+    // BY_HANDLE_FILE_INFORMATION contains nNumberOfLinks after ten DWORDs.
+    [StructLayout(LayoutKind.Explicit, Size = 52)]
+    private struct FileInfoWindows
+    {
+        [FieldOffset(40)] public uint Links;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoWindows info);
+
+    private static byte[] Encode(string text)
+    {
+        var bytes = Utf8.GetBytes(text);
+        if (bytes.Length > TextLimit) throw new IOException("文件超过 4 MB，请缩短内容后保存。");
+        return bytes;
+    }
+
+    private static void WriteNew(string path, byte[] data)
+    {
+        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        output.Write(data);
+        output.Flush(true);
+    }
+
+    private string Save(string path, string text, string version)
+    {
+        var file = Resolve(path);
+        var bytes = Encode(text);
+        if (File.GetAttributes(file).HasFlag(FileAttributes.ReadOnly))
+            throw new IOException("这是只读文件，请另存副本。");
+
+        // Write alongside the original, check for external edits, then replace in one operation.
+        var temp = Path.Combine(Path.GetDirectoryName(file)!, ".znote-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            WriteNew(temp, bytes);
+            using var original = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (OperatingSystem.IsWindows() &&
+                (!GetFileInformationByHandle(original.SafeFileHandle, out var info) || info.Links != 1))
+                throw new IOException("无法确认文件只有一个硬链接，请另存副本。");
+            if (original.Length > TextLimit || Convert.ToBase64String(SHA256.HashData(original)) != version)
+                throw new IOException("文件已被其他程序修改。为保留两份内容，已暂停保存。");
+            File.Replace(temp, file, null);
+        }
+        finally { File.Delete(temp); }
+        return Version(bytes);
+    }
+
+    public object Perform(Request request)
+    {
+        if (request.Token != Token) throw new IOException("已切换文件夹，请重新打开文件。");
+        var path = request.Path;
+        switch (request.Action)
+        {
+            case "list": return List(path, request.Hidden);
+            case "read": return Read(path);
+            case "write" when request.Text != null && request.Version != null && path != "":
+                return Save(path, request.Text, request.Version);
+            case "create":
+                var destination = Resolve(path, true);
+                if (request.Dir) Directory.CreateDirectory(destination);
+                else if (request.Image != null)
+                {
+                    var bytes = Convert.FromBase64String(request.Image);
+                    if (!Images.Contains(Path.GetExtension(path).ToLowerInvariant()) || bytes.Length > ImageLimit)
+                        throw new IOException("请选择 24 MB 以内的常见图片。");
+                    WriteNew(destination, bytes);
+                }
+                else WriteNew(destination, Encode(request.Text ?? ""));
+                return true;
+            case "rename" when path != "" && request.Name != null:
+                CheckName(request.Name);
+                var source = Resolve(path);
+                var target = Resolve(path[..(path.LastIndexOf('/') + 1)] + request.Name, true);
+                if (Directory.Exists(source)) Directory.Move(source, target);
+                else File.Move(source, target);
+                return true;
+            default: throw new IOException("无法完成该文件操作。");
+        }
+    }
+}
