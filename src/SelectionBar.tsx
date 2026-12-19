@@ -62,12 +62,15 @@ export function SelectionBar({
       const above = box.top - height - 10
       const below = box.bottom + 10
       const flip = above < 34 && below + height < bounds.bottom
-      const y = flip ? below : Math.max(34, above)
+      const y = Math.round(flip ? below : Math.max(34, above))
       el.style.left = Math.round(x) + 'px'
-      el.style.top = Math.round(y) + 'px'
+      el.style.top = y + 'px'
       el.style.setProperty('--tip', clamp(anchor - x, 16, width - 16) + 'px')
       el.dataset.open = flip ? 'below' : 'above'
-      el.classList.toggle('upward', !flip && y > 275)
+      // Keep open menus on the roomier side as the selection scrolls.
+      const roomBelow = window.innerHeight - y - height
+      el.classList.toggle('upward', y > roomBelow)
+      el.style.setProperty('--menu-room', Math.max(y, roomBelow) + 'px')
     }
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(position)

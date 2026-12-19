@@ -979,8 +979,13 @@ main {
   display: flex;
 }
 .menu {
-  min-width: 183px;
+  display: flex;
+  flex-direction: column;
+  min-width: min(183px, 100vw - 16px);
   width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(var(--menu-room, 100vh) - 16px);
+  overflow: auto;
   padding: 5px;
   z-index: 10;
   top: calc(100% + 6px);
@@ -1001,6 +1006,7 @@ main {
 }
 .menu.fixed {
   position: fixed;
+  top: 0;
   z-index: 20;
 }
 .menu.up {
@@ -1010,6 +1016,7 @@ main {
   left: auto;
 }
 .menu button {
+  flex: none;
   padding: 7px 10px;
   width: 100%;
   gap: 10px;
@@ -1025,6 +1032,7 @@ main {
   margin-left: auto;
 }
 .menu hr {
+  flex: none;
   margin: 5px;
   background: var(--edge);
   height: 1px;

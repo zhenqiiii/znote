@@ -49,7 +49,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run test:win
       - run: npm run app:win
-      - name: Open, edit and save with the packaged executable
+      - name: Check settings, edit and save with the packaged executable
         shell: pwsh
         run: |
           $exe = Get-Item release/*.exe
@@ -97,6 +97,9 @@ jobs:
           test -s "$mac" && test -s "$win"
           unzip -t "$mac"
           sha256sum "$mac" "$win" > SHA256SUMS.txt
+          headline=$(sed -n '1s/^# //p' ../RELEASE.md)
+          sed '1{/^# /d;}' ../RELEASE.md > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Znote $tag" --notes-file ../RELEASE.md "$mac" "$win" SHA256SUMS.txt
+            --title "Znote $tag · ${headline:-桌面版更新}" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$mac" "$win" SHA256SUMS.txt
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

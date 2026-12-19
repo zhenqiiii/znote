@@ -249,6 +249,26 @@ internal sealed class MainWindow : Form
                   && document.querySelector('.row.current') !== null
                 """);
             if (ok != "true") continue;
+            await core.ExecuteScriptAsync("""
+                document.querySelector('.side-bottom [aria-label="文件夹设置"]').click()
+                """);
+            var settings = await core.ExecuteScriptAsync("""
+                (() => {
+                    const menu = document.querySelector('.side-bottom .menu');
+                    if (!menu) return false;
+                    const rect = menu.getBoundingClientRect();
+                    const visible = rect.left >= 0 && rect.right <= innerWidth
+                        && rect.top >= 0 && rect.bottom <= innerHeight
+                        && menu.scrollWidth <= menu.clientWidth
+                        && Array.from(menu.querySelectorAll('button')).every(button => {
+                            const {x, y, width, height} = button.getBoundingClientRect();
+                            return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+                        });
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                    return visible;
+                })()
+                """);
+            if (settings != "true") throw new IOException("文件夹设置菜单超出窗口或选项被遮挡。");
             var changed = await core.ExecuteScriptAsync("""
                 (() => {
                     const h = document.querySelector('.ProseMirror h1');

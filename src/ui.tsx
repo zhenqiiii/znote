@@ -52,10 +52,25 @@ export function Menu({
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = panel.current!
-    const rect = el.getBoundingClientRect()
-    if (at) {
-      el.style.top = Math.max(6, Math.min(at.y, window.innerHeight - rect.height - 8)) + 'px'
-      el.style.left = Math.max(6, Math.min(at.x, window.innerWidth - rect.width - 8)) + 'px'
+    const place = () => {
+      // Measure the CSS anchor before correcting for the window edges.
+      el.style.translate = ''
+      const rect = el.getBoundingClientRect()
+      const x = Math.max(8, Math.min(at?.x ?? rect.left, window.innerWidth - rect.width - 8))
+      const y = Math.max(8, Math.min(at?.y ?? rect.top, window.innerHeight - rect.height - 8))
+      el.style.translate = `${x - rect.left}px ${y - rect.top}px`
+    }
+    // The selection toolbar also moves on resize. Measure after it has moved.
+    let frame = 0
+    const resize = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(place)
+    }
+    place()
+    window.addEventListener('resize', resize)
+    return () => {
+      window.removeEventListener('resize', resize)
+      cancelAnimationFrame(frame)
     }
   }, [at])
   useEffect(() => {

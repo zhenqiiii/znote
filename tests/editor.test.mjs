@@ -283,3 +283,93 @@ test('insert a local image with a relative path from the bottom menu', async (t)
   await page.reload()
   await page.locator('.ProseMirror img[src^="data:image"]').waitFor()
 })
+
+async function checkMenu(page) {
+  const menu = page.locator('.menu:visible')
+  await menu.waitFor()
+  const problems = await menu.evaluate(async (el) => {
+    // Allow both the selection toolbar and its submenu to react to scrolling or resizing.
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    const { left, top, right, bottom } = el.getBoundingClientRect()
+    const errors = []
+    if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight) errors.push('outside window')
+    if (el.scrollWidth > el.clientWidth) errors.push('horizontal overflow')
+    const bar = el.closest('.formats')?.getBoundingClientRect()
+    if (bar && bar.top < bottom && top < bar.bottom) errors.push('covers selection toolbar')
+    for (const button of el.querySelectorAll('button')) {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      if (!button.contains(document.elementFromPoint(x + width / 2, y + height / 2)))
+        errors.push(button.getAttribute('aria-label') || button.innerText)
+    }
+    return errors
+  })
+  assert.deepEqual(problems, [])
+}
+
+test('folder settings fit beside an empty directory at the minimum sidebar width', async (t) => {
+  const { page, by } = await setup(t)
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle('空目录', { create: true })
+  })
+  await page.getByText('打开文件夹', { exact: true }).click()
+  await by('空目录').waitFor()
+  const handle = await page.locator('.resize').boundingBox()
+  await page.mouse.move(handle.x + handle.width / 2, 180)
+  await page.mouse.down()
+  await page.mouse.move(180, 180)
+  await page.mouse.up()
+  assert.equal((await page.locator('.sidebar').boundingBox()).width, 205)
+  await by('文件夹设置').click()
+  await checkMenu(page)
+  await by('显示隐藏文件').click()
+  await by('文件夹设置').click()
+  await checkMenu(page)
+  await by('刷新目录').click()
+  await page.locator('.side-bottom .menu').waitFor({ state: 'detached' })
+})
+
+test('the sidebar, file, document and table menus fit in a small window', async (t) => {
+  const { page, by, editor } = await setup(t)
+  await page.setViewportSize({ width: 740, height: 480 })
+  for (const button of [page.locator('.vault-btn'), by('更多操作')]) {
+    await button.click()
+    await checkMenu(page)
+    await page.keyboard.press('Escape')
+  }
+  await page.locator('.row.current .file').click({ button: 'right' })
+  await checkMenu(page)
+  await page.keyboard.press('Escape')
+  await by('插入').click()
+  await checkMenu(page)
+  await by('插入表格').click()
+  await editor.locator('th,td').first().click()
+  await by('插入').click()
+  await checkMenu(page)
+  await by('向下插入行').click()
+  assert.equal(await editor.locator('tr').count(), 4)
+})
+
+test('paragraph styles and colors follow the selection on resize and scroll', async (t) => {
+  const { page, by, raw, editor } = await setup(t)
+  await raw(travel, '# 阅读笔记\n\n' + '第一章的读书笔记。\n\n'.repeat(40))
+  await page.reload()
+  const paragraph = editor.locator('p').nth(15)
+  for (const [button, y] of [
+    ['段落样式', 270],
+    ['文字颜色', 394],
+  ]) {
+    await paragraph.evaluate((p, y) => {
+      p.parentElement.focus()
+      const selection = getSelection()
+      selection.setBaseAndExtent(p.firstChild, y === 270 ? 0 : 1, p.firstChild, 5)
+      p.closest('.area').scrollTop += selection.getRangeAt(0).getBoundingClientRect().top - y
+    }, y)
+    await by(button).click()
+    if (button === '段落样式') await page.setViewportSize({ width: 740, height: 480 })
+    await checkMenu(page)
+    await page.locator('.area').evaluate((area) => (area.scrollTop += 92))
+    await checkMenu(page)
+    await page.keyboard.press('Escape')
+  }
+})
