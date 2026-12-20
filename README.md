@@ -17,14 +17,16 @@
 
 ## 下载与安装
 
-根据你的系统选择 Znote v0.1.1 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的系统选择 Znote v0.2.0 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统 | 下载 | 打开方式 |
 | --- | --- | --- |
-| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.1.1/Znote-v0.1.1-macOS-universal.zip) | 解压后打开 `Znote.app`。Apple 芯片和 Intel 芯片共用一个包。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.1.1/Znote-v0.1.1-Windows-x64.exe) | 双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.2.0/Znote-v0.2.0-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.2.0/Znote-v0.2.0-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 本版未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
+
+**从 v0.1.x 升级**需要手动换一次程序。保存笔记，退出旧版后打开新版。原来的笔记无需转换。后续版本可以在应用内[自动更新](#自动更新)。
 
 ## 写下第一篇笔记
 
@@ -36,6 +38,23 @@
 4. 等右上角出现表示已保存的绿色对勾，点击右下角的 **源码**。你会看到 `今天读完了<mark>第一章</mark>`，文字和高亮样式都在同一个 `.md` 文件里。
 
 停止输入约 0.7 秒后，Znote 会自动保存。如果其他程序改过这份文件，Znote 会暂停保存。点击 **另存副本** 可以保留两份内容，再对照修改。
+
+## 笔记空间
+
+打开一个本地文件夹或 Git 仓库，Znote 就会将它加入**笔记空间**。点击左上角的文件夹名，即可在空间之间切换。同名空间可以通过下方的路径区分。
+
+- 空间按添加顺序排列。重复打开不会改变顺序，也不会挤掉以前的空间。
+- 每个空间分别记住收藏和上次查看的文件。下次启动时，Znote 会回到上次使用的空间。
+- 切换前会先保存当前笔记。保存失败时会留在原空间，方便你处理冲突。
+- 要移除一个空间，先切换到其他空间或示例笔记，再把鼠标移到要移除的那一行，点击 **×**。原文件夹和文件都保留，之后仍可重新打开。
+
+## 自动更新
+
+点击左下角「打开文件夹」右侧的设置按钮，选择 **软件更新**，可以查看版本、手动检查更新或切换 **自动更新**。
+
+默认每天从本项目的 GitHub Releases 检查一次正式版。发现新版后，Znote 会在后台下载并校验文件。你可以点击 **重启并更新**，也可以继续写笔记，等正常退出并保存成功后安装。自动安装需要对程序所在目录有写入权限。
+
+关闭自动更新会取消当前更新。此后只有点击 **检查更新** 才会查询 GitHub，下载和安装由你决定。检查更新时不会上传笔记或空间路径。
 
 ## 常用操作
 
@@ -50,7 +69,7 @@ Mac 使用 `⌘` 键，Windows 使用 `Ctrl` 键。
 
 **编辑与阅读**　选中文字后，可以设置标题、加粗、颜色、列表或链接。点击右下角的 **插入** 添加图片、表格或代码块。点击书本图标进入 **阅读预览**。
 
-**管理目录**　右击文件夹可以新建笔记或子文件夹。点击左下角的 **文件夹设置** 可以刷新目录或显示隐藏文件。下次启动时，Znote 会打开你上次使用的文件夹。
+**管理目录**　右击文件夹可以新建笔记或子文件夹。点击左下角的 **文件夹设置** 可以刷新目录或显示隐藏文件。
 
 <details>
 <summary>示例笔记保存在什么位置？</summary>
