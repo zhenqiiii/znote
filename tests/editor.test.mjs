@@ -333,6 +333,25 @@ test('only show formatting for selected text and keep it attached to that text',
   assert.equal(await bar.count(), 0)
 })
 
+test('the formatting bar tracks a selection when a short note is zoomed', async (t) => {
+  const { page, raw, editor } = await setup(t)
+  await raw(travel, '# 例子\n\n第一行\n\n第二行\n\n选中这里再缩放\n')
+  await page.reload()
+  await editor.locator('p').last().click()
+  await page.keyboard.press('Shift+ArrowLeft')
+  const bar = page.getByRole('toolbar', { name: '文本格式' })
+  await bar.waitFor()
+  for (const key of ['-', '-', '0', '=']) {
+    await page.keyboard.press((apple ? 'Meta+' : 'Control+') + key)
+    const gap = await bar.evaluate(async (el) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const selection = getSelection().getRangeAt(0).getBoundingClientRect()
+      return selection.top - el.getBoundingClientRect().bottom
+    })
+    assert.ok(gap > 8 && gap < 12, 'toolbar gap: ' + gap)
+  }
+})
+
 test('insert a local image with a relative path from the bottom menu', async (t) => {
   const { page, by, raw, create, save } = await setup(t)
   await create('插图')

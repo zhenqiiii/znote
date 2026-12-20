@@ -98,6 +98,9 @@ export function SelectionBar({
     resize.observe(area)
     resize.observe(content)
     resize.observe(el)
+    // A short note fills the pane even when zoom moves the selected line.
+    const zoom = new MutationObserver(schedule)
+    zoom.observe(area.closest('.work')!, { attributes: true, attributeFilter: ['style'] })
     editor.on('transaction', schedule)
     editor.on('selectionUpdate', changed)
     editor.on('focus', changed)
@@ -112,6 +115,7 @@ export function SelectionBar({
     schedule()
     return () => {
       resize.disconnect()
+      zoom.disconnect()
       cancelAnimationFrame(frame)
       editor.off('transaction', schedule)
       editor.off('selectionUpdate', changed)
