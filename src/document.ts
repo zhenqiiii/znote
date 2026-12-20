@@ -26,6 +26,7 @@ export class LocalDoc {
   missing = false
   composing = false
   focus = false
+  startWithTitle = false
 
   dispose() {
     clearTimeout(this.timer)

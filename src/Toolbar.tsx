@@ -122,7 +122,7 @@ export function Toolbar({ editor: e }: { editor: Editor }) {
             {([1, 2, 3] as const).map((level) => {
               const Icon = [Heading1, Heading2, Heading3][level - 1]
               return (
-                <button key={level} onClick={() => run().toggleHeading({ level }).run()}>
+                <button key={level} onClick={() => run().setHeading({ level }).run()}>
                   <Icon />
                   标题 {level}
                 </button>

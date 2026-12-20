@@ -25,6 +25,7 @@ export class Session {
     const doc = new LocalDoc(this.root, path, data, this.change, this.saved)
     const position = this.positions.get(path)
     if (doc.mode === 'rich') {
+      doc.startWithTitle = !doc.text && this.unnamed.has(path)
       try {
         doc.limited = requiresPreview(doc.text)
         if (doc.limited) doc.mode = 'preview'

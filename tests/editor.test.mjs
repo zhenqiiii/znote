@@ -1876,7 +1876,7 @@ test('new notes focus immediately, use the first line once and never overwrite n
     await page.keyboard.press('Enter')
     await page.keyboard.insertText('下一行')
     await page.locator('.current-crumb b', { hasText: name + '.md' }).waitFor()
-    assert.match(await raw('旅行手记/' + name + '.md'), /^摘录\n/)
+    assert.equal(await raw('旅行手记/' + name + '.md'), '# 摘录\n\n下一行')
   }
   await by('更多操作').click()
   await by('重命名').click()
@@ -1887,6 +1887,70 @@ test('new notes focus immediately, use the first line once and never overwrite n
   await save()
   assert.match(await raw('旅行手记/手动命名.md'), /改/)
   assert.doesNotMatch(await raw('旅行手记/摘录.md'), /改/)
+})
+
+test('the first line of a new rich note is a larger title and Enter starts ordinary text', async (t) => {
+  const { page, editor, by, raw, save } = await setup(t)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.current-crumb b', { hasText: '未命名笔记' }).waitFor()
+  await page.locator('.ProseMirror:focus').waitFor()
+  assert.equal(await raw('旅行手记/未命名笔记.md'), '')
+  await page.keyboard.insertText('lec3')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('正文')
+  const check = async (paper) => {
+    const title = paper.locator('h1')
+    const size = (el) => el.evaluate((node) => parseFloat(getComputedStyle(node).fontSize))
+    assert.equal(await title.textContent(), 'lec3')
+    assert.equal(await paper.locator('p').textContent(), '正文')
+    assert.ok((await size(title)) > (await size(paper.locator('p'))))
+  }
+  await check(editor)
+  await save()
+  await page.locator('.current-crumb b', { hasText: 'lec3.md' }).waitFor()
+  assert.equal(await raw('旅行手记/lec3.md'), '# lec3\n\n正文')
+  await by('阅读预览').click()
+  await check(page.locator('.preview'))
+  await by('富文本编辑').click()
+  await page.reload()
+  await check(editor)
+  await editor.locator('h1').dblclick()
+  await by('段落样式').click()
+  await by('标题 1').click()
+  await check(editor)
+  await by('段落样式').click()
+  await by('正文').click()
+  await save()
+  assert.equal(await raw('旅行手记/lec3.md'), 'lec3\n\n正文')
+  await page.reload()
+  await editor.locator('p').first().waitFor()
+  assert.equal(await editor.locator('h1').count(), 0)
+})
+
+test('new note title formatting respects a blank Enter, lists, quotes and explicit heading levels', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  for (const [prefix, selector] of [
+    ['', 'p'],
+    ['- ', 'ul li p'],
+    ['1. ', 'ol li p'],
+    ['> ', 'blockquote p'],
+    ['## ', 'h2'],
+  ]) {
+    const previous = await editor.elementHandle()
+    await page.keyboard.press(mod + 't')
+    await previous.waitForElementState('hidden')
+    await page.locator('.ProseMirror:focus').waitFor()
+    if (prefix) await page.keyboard.type(prefix)
+    else await page.keyboard.press('Enter')
+    await page.keyboard.insertText('内容')
+    assert.equal(await editor.locator(selector).textContent(), '内容')
+    assert.equal(await editor.locator('h1').count(), 0)
+    await save()
+    await page.locator('.busy').waitFor({ state: 'detached' })
+    const name = await page.locator('.current-crumb b').textContent()
+    assert.equal(await raw('旅行手记/' + name), prefix + '内容')
+  }
 })
 
 test('find, replace, case sensitivity, next, previous and Esc work across the three views', async (t) => {

@@ -611,6 +611,27 @@ internal sealed class MainWindow : Form
         await WaitFor("document.querySelectorAll('[role=tab]').length===1 && document.querySelector('.ProseMirror h1')?.textContent.includes('ZnoteCI')");
         File.WriteAllText(Path.Combine(SamplePath, "changed.md"), "new");
         await WaitFor("!!document.querySelector('.root-files [title=\"changed.md\"]')");
+
+        await core.ExecuteScriptAsync("window.znoteCommand('n')");
+        await WaitFor("!!document.querySelector('.ProseMirror:focus h1:empty, .ProseMirror:focus h1.is-empty')");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"lec3"}""");
+        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3'");
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+            """{"type":"rawKeyDown","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+            """{"type":"keyUp","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
+        await WaitFor("!!document.querySelector('.ProseMirror p')");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"正文"}""");
+        await WaitFor("document.querySelector('.current-crumb b')?.textContent==='lec3.md' && !document.querySelector('.busy')");
+        var titleLarger = await core.ExecuteScriptAsync("""
+            (() => {
+                const size = tag => parseFloat(getComputedStyle(document.querySelector('.ProseMirror ' + tag)).fontSize);
+                return size('h1') > size('p');
+            })()
+            """);
+        var note = Directory.GetFiles(SamplePath, "lec3.md", SearchOption.AllDirectories).Single();
+        if (titleLarger != "true" || File.ReadAllText(note).ReplaceLineEndings("\n") != "# lec3\n\n正文")
+            throw new IOException("新笔记标题字号或保存格式不正确。");
     }
 
     // Run the published executable on a Windows runner with an isolated data directory.

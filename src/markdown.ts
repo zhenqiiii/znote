@@ -1,8 +1,14 @@
 import { richSearch } from './search'
-import { Editor, Mark } from '@tiptap/core'
+import { Editor, Extension, Mark } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
+import {
+  TaskItem,
+  TaskList,
+  bulletListInputRegex,
+  orderedListInputRegex,
+  inputRegex as taskInputRegex,
+} from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import Placeholder from '@tiptap/extension-placeholder'
 import { marked } from 'marked'
@@ -185,9 +191,38 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
   return Promise.all(ready)
 }
 
+// A new note can also start with body text, a list or a quote.
+const blockMarkers = [bulletListInputRegex, orderedListInputRegex, taskInputRegex, /^\s*>\s$/]
+const titleShortcuts = Extension.create({
+  name: 'titleShortcuts',
+  addKeyboardShortcuts() {
+    const { editor } = this
+    const inTitle = () => {
+      const { doc, selection } = editor.state
+      return (
+        selection.empty &&
+        doc.childCount === 1 &&
+        doc.firstChild === selection.$head.parent &&
+        selection.$head.parentOffset === selection.$head.parent.content.size &&
+        editor.isActive('heading', { level: 1 })
+      )
+    }
+    return {
+      Enter: () => inTitle() && editor.isEmpty && editor.commands.setParagraph(),
+      Space: () => {
+        if (inTitle() && blockMarkers.some((re) => re.test(editor.state.doc.textContent + ' ')))
+          editor.commands.setParagraph()
+        // Let the editor's input rule consume the space and apply the requested format.
+        return false
+      },
+    }
+  },
+})
+
 export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: File) => void) {
   const { header, body } = splitNote(doc.text)
   const trailing = body.endsWith('\n') ? '\n' : ''
+  const startWithTitle = doc.startWithTitle && !doc.text
   return new Editor({
     element,
     extensions: [
@@ -195,6 +230,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
         link: { openOnClick: false, autolink: false, enableClickSelection: true },
         trailingNode: false,
       }),
+      ...(startWithTitle ? [titleShortcuts] : []),
       richSearch,
       inlineHTML('span'),
       inlineHTML('mark'),
@@ -203,13 +239,14 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       TableKit,
       noteImage(doc),
       Placeholder.configure({
-        placeholder: '开始写笔记…',
+        placeholder: ({ node }) => (node.type.name === 'heading' ? '标题' : '开始写笔记…'),
         showOnlyCurrent: false,
         showOnlyWhenEditable: true,
       }),
       Markdown,
     ],
-    content: body,
+    // Seed the editor only. An untouched note stays empty on disk.
+    content: startWithTitle ? '# ' : body,
     contentType: 'markdown',
     editorProps: {
       attributes: { class: 'paper', spellcheck: 'false', 'aria-label': '笔记正文' },
