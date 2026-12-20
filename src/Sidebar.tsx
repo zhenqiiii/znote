@@ -34,9 +34,13 @@ import {
 } from 'lucide-react'
 import { base, errorText, ext, isImage, isNote, parent, type Folder, type Entry } from './files'
 import { Brand, Menu, Tool } from './ui'
+import { FileOrderMenu, orderEntries, readOrder, type FileOrder } from './FileOrder'
+import { setWorkspaceState, workspaceState } from './preferences'
 
 type Context = { x: number; y: number; item: Entry }
 type Tree = {
+  order: FileOrder
+  savedIn?: { dir: string }
   folder: Folder
   active: string
   refresh: number
@@ -48,6 +52,7 @@ type Tree = {
   context: (e: MouseEvent, item: Entry) => void
 }
 type Props = {
+  savedIn?: { dir: string }
   folder: Folder
   active: string
   refresh: number
@@ -66,11 +71,6 @@ type Props = {
   selectDir: (path: string) => void
   create: (dir: string, type: 'file' | 'folder' | 'rename', path?: string) => void
   search: RefObject<HTMLInputElement | null>
-}
-
-const sort = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
-function compare(a: Entry, b: Entry) {
-  return Number(b.dir) - Number(a.dir) || sort.compare(base(a.path), base(b.path))
 }
 
 export function FileIcon({ path, size = 16 }: { path: string; size?: number }) {
@@ -102,14 +102,15 @@ function FileName({ path, dir = false }: { path: string; dir?: boolean }) {
 function Branch({ tree, dir }: { tree: Tree; dir: string }) {
   const [items, setItems] = useState<Entry[]>()
   const [error, setError] = useState('')
-  const { folder, refresh, hidden } = tree
+  const { folder, refresh, hidden, order } = tree
+  const saved = order.field === 'modified' && tree.savedIn?.dir === dir ? tree.savedIn : undefined
   useEffect(() => {
     let current = true
     setError('')
     folder
-      .list(dir, hidden)
+      .list(dir, hidden, order.field !== 'name')
       .then((list) => {
-        if (current) setItems(list.sort(compare))
+        if (current) setItems(orderEntries(list, order))
       })
       .catch((e) => {
         if (current) setError(errorText(e))
@@ -117,7 +118,7 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
     return () => {
       current = false
     }
-  }, [folder, dir, refresh, hidden])
+  }, [folder, dir, refresh, hidden, order, saved])
   if (error) return <div className="tree-message">{error}</div>
   if (!items) return null
   if (!items.length) return <div className="tree-message">空文件夹</div>
@@ -229,6 +230,7 @@ export function Sidebar(props: Props) {
   const [query, setQuery] = useState('')
   const [context, setContext] = useState<Context>()
   const [menu, setMenu] = useState('')
+  const [order, setOrder] = useState(() => readOrder(workspaceState(folder).sort))
   const [showFiles, setShowFiles] = useState(true)
   const [showStars, setShowStars] = useState(true)
   const scroller = useRef<HTMLDivElement>(null)
@@ -267,6 +269,8 @@ export function Sidebar(props: Props) {
     }
   }, [active])
   const tree: Tree = {
+    order,
+    savedIn: props.savedIn,
     folder,
     active,
     refresh,
@@ -400,7 +404,13 @@ export function Sidebar(props: Props) {
           <kbd>{shortcut('P')}</kbd>
         )}
       </div>
-      <div className="tree-scroll" ref={scroller}>
+      <div
+        className="tree-scroll"
+        ref={scroller}
+        onScroll={() => {
+          if (menu === 'order') close()
+        }}
+      >
         {query.trim() ? (
           <Matches
             folder={folder}
@@ -452,6 +462,16 @@ export function Sidebar(props: Props) {
                 size={16}
                 onClick={() => props.create(target, 'folder')}
               />
+              <FileOrderMenu
+                order={order}
+                open={menu === 'order'}
+                close={close}
+                toggle={() => setMenu(menu === 'order' ? '' : 'order')}
+                choose={(next) => {
+                  setOrder(next)
+                  setWorkspaceState(folder, { sort: next.field + '-' + next.direction })
+                }}
+              />
               <Tool
                 label="折叠全部"
                 icon={ChevronsDownUp}
@@ -467,24 +487,16 @@ export function Sidebar(props: Props) {
         )}
       </div>
       <div className="side-bottom">
-        <button onClick={() => props.pick()} title={'打开文件夹 (' + shortcut('O') + ')'}>
-          <FolderOpen size={17} />
-          打开文件夹
-        </button>
-        {props.updates.ready && (
-          <Tool
-            className="update-ready"
-            label="新版已就绪"
-            icon={ArrowUpCircle}
-            onClick={props.updates.open}
-          />
-        )}
         <div className="pop">
           <Tool
-            label="文件夹设置"
+            label="设置"
+            className="settings-button"
             icon={Settings2}
+            on={menu === 'prefs'}
             onClick={() => setMenu(menu === 'prefs' ? '' : 'prefs')}
-          />
+          >
+            设置
+          </Tool>
           {menu === 'prefs' && (
             <Menu close={close} className="up">
               <button onClick={props.refreshTree}>
@@ -494,8 +506,6 @@ export function Sidebar(props: Props) {
               <button onClick={props.toggleHidden}>
                 {hidden ? <EyeOff /> : <Eye />}显示隐藏文件{hidden && <Check className="tail" />}
               </button>
-              <hr />
-              {actions}
               {props.updates.open && (
                 <>
                   <hr />
@@ -511,6 +521,14 @@ export function Sidebar(props: Props) {
             </Menu>
           )}
         </div>
+        {props.updates.ready && (
+          <Tool
+            className="update-ready"
+            label="新版已就绪"
+            icon={ArrowUpCircle}
+            onClick={props.updates.open}
+          />
+        )}
       </div>
       {context && item && (
         <Menu at={context} close={() => setContext(undefined)}>

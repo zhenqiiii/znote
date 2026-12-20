@@ -20,7 +20,7 @@ internal sealed record Settings(int? StorageVersion = null, string? LastFolder =
     };
 }
 
-internal sealed record WorkspaceState(string Path, string[]? Stars = null, string? Last = null);
+internal sealed record WorkspaceState(string Path, string[]? Stars = null, string? Last = null, string? Sort = null);
 
 internal sealed class AppData(string directory)
 {
@@ -118,7 +118,12 @@ internal sealed class AppData(string directory)
     public void SaveState(WorkspaceState patch)
     {
         var current = State(patch.Path);
-        Save(StateFile(patch.Path), current with { Stars = patch.Stars ?? current.Stars, Last = patch.Last ?? current.Last });
+        Save(StateFile(patch.Path), current with
+        {
+            Stars = patch.Stars ?? current.Stars,
+            Last = patch.Last ?? current.Last,
+            Sort = patch.Sort ?? current.Sort
+        });
     }
 
     public (string Id, string[] Paths, WorkspaceState State) Remember(string path, bool sample, bool restoring = false)

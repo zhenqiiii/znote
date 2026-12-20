@@ -19,6 +19,7 @@ export class LocalDoc {
     public path: string,
     readonly data: FileData,
     private change: () => void,
+    private onSaved: (path: string) => void,
   ) {
     if (data.kind !== 'text') return
     this.version = data.version
@@ -80,6 +81,7 @@ export class LocalDoc {
       const snapshot = this.text
       this.version = await this.folder.write(this.path, this.raw(snapshot), this.version)
       this.saved = snapshot
+      this.onSaved(this.path)
     }
     return true
   }

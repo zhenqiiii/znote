@@ -1,6 +1,6 @@
 import { native as host } from './platform'
 import type { WorkspaceState } from './preferences'
-export type Entry = { path: string; dir: boolean }
+export type Entry = { path: string; dir: boolean; modified?: number; created?: number }
 export type FileData =
   | { kind: 'text'; content: string; version: string; size: number }
   | { kind: 'image'; content: string; size: number }
@@ -14,7 +14,7 @@ export type Folder = {
   workspaces?: string[]
   reopen?(path: string): Promise<Folder>
   forget?(path: string): Promise<string[]>
-  list(path: string, hidden: boolean): Promise<Entry[]>
+  list(path: string, hidden: boolean, withDates?: boolean): Promise<Entry[]>
   read(path: string): Promise<FileData>
   write(path: string, text: string, version: string): Promise<string>
   create(path: string, data: { dir?: boolean; text?: string; image?: string }): Promise<void>
@@ -154,11 +154,18 @@ function browserFolder(root: Directory, sample: boolean): Folder {
     id: sample ? 'demo' : crypto.randomUUID(),
     name: root.name,
     sample,
-    async list(path, hidden) {
+    async list(path, hidden, withDates) {
       const items: Entry[] = []
       for await (const e of (await directory(path)).values()) {
-        if (hidden || !e.name.startsWith('.'))
-          items.push({ path: join(path, e.name), dir: e.kind === 'directory' })
+        if (!hidden && e.name.startsWith('.')) continue
+        const item: Entry = { path: join(path, e.name), dir: e.kind === 'directory' }
+        if (withDates && e.kind === 'file') {
+          item.modified = await e
+            .getFile()
+            .then((file) => file.lastModified)
+            .catch(() => undefined)
+        }
+        items.push(item)
       }
       return items
     },

@@ -53,14 +53,17 @@ struct Folder: Sendable {
 
     func list(_ path: String, hidden: Bool) throws -> [Payload] {
         let url = try resolve(path)
-        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey]
+        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .creationDateKey, .contentModificationDateKey]
         let children = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys),
                                                  options: hidden ? [] : [.skipsHiddenFiles])
         return children.map { child in
             let props = try? child.resourceValues(forKeys: keys)
             let name = child.lastPathComponent
-            return ["path": path.isEmpty ? name : path + "/" + name,
-                    "dir": props?.isDirectory == true && props?.isSymbolicLink != true]
+            var entry: Payload = ["path": path.isEmpty ? name : path + "/" + name,
+                                  "dir": props?.isDirectory == true && props?.isSymbolicLink != true]
+            if let date = props?.creationDate { entry["created"] = date.timeIntervalSince1970 * 1000 }
+            if let date = props?.contentModificationDate { entry["modified"] = date.timeIntervalSince1970 * 1000 }
+            return entry
         }
     }
 
@@ -97,6 +100,11 @@ struct Folder: Sendable {
             throw NoteError("文件已被其他程序修改。为保留两份内容，已暂停保存。")
         }
         try data.write(to: url, options: .atomic)
+        // Some volumes give the replacement file a new birth date. A volume that
+        // cannot restore it must not turn a successful content write into a failure.
+        if let created = attr[.creationDate] as? Date {
+            try? fm.setAttributes([.creationDate: created], ofItemAtPath: url.path)
+        }
         return Folder.version(data)
     }
 

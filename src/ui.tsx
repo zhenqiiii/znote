@@ -47,7 +47,7 @@ export function Menu({
   close: () => void
   children: ReactNode
   className?: string
-  at?: { x: number; y: number }
+  at?: { x: number; y: number } | 'trigger'
 }) {
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -56,8 +56,20 @@ export function Menu({
       // Measure the CSS anchor before correcting for the window edges.
       el.style.translate = ''
       const rect = el.getBoundingClientRect()
-      const x = Math.max(8, Math.min(at?.x ?? rect.left, window.innerWidth - rect.width - 8))
-      const y = Math.max(8, Math.min(at?.y ?? rect.top, window.innerHeight - rect.height - 8))
+      let left = rect.left
+      let top = rect.top
+      if (at === 'trigger') {
+        // Float outside scrolling containers, including the file tree.
+        const button = el.parentElement!.getBoundingClientRect()
+        left = button.right - rect.width
+        top = button.bottom + 5
+        if (top + rect.height > window.innerHeight - 8) top = button.top - rect.height - 5
+      } else if (at) {
+        left = at.x
+        top = at.y
+      }
+      const x = Math.max(8, Math.min(left, window.innerWidth - rect.width - 8))
+      const y = Math.max(8, Math.min(top, window.innerHeight - rect.height - 8))
       el.style.translate = `${x - rect.left}px ${y - rect.top}px`
     }
     // The selection toolbar also moves on resize. Measure after it has moved.
@@ -77,7 +89,7 @@ export function Menu({
     const outside = (e: Event) => {
       const el = panel.current
       if (!el || el.contains(e.target as Node)) return
-      if (!at && el.parentElement?.contains(e.target as Node)) return
+      if ((!at || at === 'trigger') && el.parentElement?.contains(e.target as Node)) return
       close()
     }
     const esc = (e: KeyboardEvent) => {

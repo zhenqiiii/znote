@@ -1,23 +1,14 @@
 import { native, modifier, revealLabel } from './platform'
 import type { Editor } from '@tiptap/core'
 import { useLayoutEffect, useRef, useState, type MouseEvent, type CSSProperties } from 'react'
-import {
-  ArrowUpRight,
-  FileQuestion,
-  FileText,
-  Minus,
-  Plus,
-  X,
-  AlertCircle,
-  Copy,
-  RotateCcw,
-} from 'lucide-react'
+import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
 import { asDataURL, base, errorText, ext, isImage, isNote, join, parent, relativePath } from './files'
 import { renderPreview, requiresPreview, richEditor } from './markdown'
 import { sourceEditor } from './source'
 import type { LocalDoc, Mode } from './document'
 import { InsertMenu, ModeButtons, Toolbar } from './Toolbar'
 import { Tool } from './ui'
+import { ZoomControls, type Zoom } from './Zoom'
 
 type Props = {
   doc: LocalDoc
@@ -28,8 +19,7 @@ type Props = {
   discard: () => void
   outline: boolean
   closeOutline: () => void
-  zoom: number
-  zoomTo: (n: number) => void
+  zoom: Zoom
 }
 
 function formatSize(size: number) {
@@ -76,18 +66,7 @@ function count(text: string) {
   ).length
 }
 
-export function Pane({
-  doc,
-  open,
-  notify,
-  refresh,
-  copy,
-  discard,
-  outline,
-  closeOutline,
-  zoom,
-  zoomTo,
-}: Props) {
+export function Pane({ doc, open, notify, refresh, copy, discard, outline, closeOutline, zoom }: Props) {
   const { path, data } = doc
   const note = data.kind === 'text' && isNote(path)
   const area = useRef<HTMLDivElement>(null)
@@ -218,7 +197,7 @@ export function Pane({
           event.currentTarget.value = ''
         }}
       />
-      <div className="work" style={{ '--scale': zoom / 100 } as CSSProperties}>
+      <div className="work" style={{ '--scale': zoom.level / 100 } as CSSProperties}>
         {data.kind === 'text' && (
           <div
             className={'area ' + mode + (mode === 'preview' ? ' paper' : '')}
@@ -228,7 +207,7 @@ export function Pane({
         )}
         {data.kind === 'image' && (
           <div className="photo">
-            <img alt={base(path)} src={data.content} style={{ zoom: zoom / 100 }} />
+            <img alt={base(path)} src={data.content} />
           </div>
         )}
         {data.kind === 'other' && (
@@ -270,27 +249,7 @@ export function Pane({
             <ModeButtons mode={mode} change={changeMode} limited={limited} />
           </div>
         )}
-        {data.kind !== 'other' && (
-          <div className="zoom">
-            <Tool
-              label="缩小"
-              size={14}
-              icon={Minus}
-              disabled={zoom <= 70}
-              onClick={() => zoomTo(zoom - 10)}
-            />
-            <button onClick={() => zoomTo(100)} title="恢复默认大小">
-              {zoom}%
-            </button>
-            <Tool
-              label="放大"
-              size={14}
-              icon={Plus}
-              disabled={zoom >= 180}
-              onClick={() => zoomTo(zoom + 10)}
-            />
-          </div>
-        )}
+        {data.kind !== 'other' && <ZoomControls {...zoom} />}
       </footer>
     </>
   )

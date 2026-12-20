@@ -330,7 +330,22 @@ internal sealed class MainWindow : Form
                 || await core.ExecuteScriptAsync("document.querySelector('.work')?.style.getPropertyValue('--scale')") != "\"1.2\"")
                 throw new IOException("旧版设置或空间记录迁移失败。");
             await core.ExecuteScriptAsync("""
-                document.querySelector('.side-bottom [aria-label="文件夹设置"]').click()
+                document.querySelector('.ProseMirror').dispatchEvent(new KeyboardEvent('keydown',
+                    { key: '+', ctrlKey: true, shiftKey: true, cancelable: true, bubbles: true }));
+                document.querySelector('[aria-label="文件排序"]').click();
+                """);
+            var order = await core.ExecuteScriptAsync("""
+                (() => {
+                    const menu = document.querySelector('.file-order');
+                    const choice = menu?.querySelector('[aria-label="创建时间 新到旧"]');
+                    if (!choice || choice.disabled || menu.querySelectorAll('button').length !== 6) return false;
+                    choice.click();
+                    return document.querySelector('.work').style.getPropertyValue('--scale') === '1.3';
+                })()
+                """);
+            if (order != "true") throw new IOException("文件排序或文档缩放异常。");
+            await core.ExecuteScriptAsync("""
+                document.querySelector('.side-bottom [aria-label="设置"]').click()
                 """);
             var settings = await core.ExecuteScriptAsync("""
                 (() => {
@@ -348,7 +363,7 @@ internal sealed class MainWindow : Form
                     return visible;
                 })()
                 """);
-            if (settings != "true") throw new IOException("文件夹设置菜单超出窗口或选项被遮挡。");
+            if (settings != "true") throw new IOException("设置菜单超出窗口或选项被遮挡。");
             var version = await core.ExecuteScriptAsync("""
                 (() => {
                     const info = document.querySelector('dialog .version small')?.textContent;
@@ -382,7 +397,8 @@ internal sealed class MainWindow : Form
         if (testing)
         {
             var note = Path.Combine(SamplePath, "旅行手记", "京都散步计划.md");
-            if (File.Exists(note) && File.ReadAllText(note).Contains("京都散步计划 ZnoteCI")) ExitCode = 0;
+            if (File.Exists(note) && File.ReadAllText(note).Contains("京都散步计划 ZnoteCI")
+                && config.Preferences.Zoom == 130 && config.State(SamplePath).Sort == "created-desc") ExitCode = 0;
         }
         base.OnFormClosed(e);
     }

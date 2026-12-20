@@ -7,7 +7,7 @@ type Preferences = {
   zoom?: number
   checkedUpdates?: number
 }
-export type WorkspaceState = { stars?: string[]; last?: string }
+export type WorkspaceState = { stars?: string[]; last?: string; sort?: string }
 let settings: Preferences = {}
 let writes = Promise.resolve()
 
@@ -39,9 +39,11 @@ function localPreferences(): Preferences {
 function localState(path: string): WorkspaceState {
   const stars = readLocal('stars:' + path)
   const last = readLocal('last:' + path)
+  const sort = readLocal('sort:' + path)
   const state: WorkspaceState = {}
   if (Array.isArray(stars)) state.stars = stars.filter((item) => typeof item === 'string')
   if (typeof last === 'string') state.last = last
+  if (typeof sort === 'string') state.sort = sort
   return state
 }
 

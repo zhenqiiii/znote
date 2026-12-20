@@ -10,7 +10,7 @@ internal sealed record Request(int Id, string Action, string Path = "", string? 
     bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false, bool? Enabled = null,
     Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null);
 
-internal sealed record Entry(string Path, bool Dir);
+internal sealed record Entry(string Path, bool Dir, long Modified, long Created);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
 
 internal sealed class Folder
@@ -67,7 +67,9 @@ internal sealed class Folder
         new DirectoryInfo(Resolve(path)).EnumerateFileSystemInfos()
             .Where(f => hidden || (!f.Name.StartsWith('.') && !f.Attributes.HasFlag(FileAttributes.Hidden)))
             .Select(f => new Entry(path == "" ? f.Name : path + "/" + f.Name,
-                f is DirectoryInfo && !f.Attributes.HasFlag(FileAttributes.ReparsePoint))).ToArray();
+                f is DirectoryInfo && !f.Attributes.HasFlag(FileAttributes.ReparsePoint),
+                new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                new DateTimeOffset(f.CreationTimeUtc).ToUnixTimeMilliseconds())).ToArray();
 
     private static string Version(byte[] data) => Convert.ToBase64String(SHA256.HashData(data));
 

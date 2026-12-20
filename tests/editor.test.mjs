@@ -101,18 +101,87 @@ const travel = '旅行手记/京都散步计划.md'
 test('read and switch modes without rewriting a Markdown note', async (t) => {
   const { page, by, raw, editor } = await setup(t)
   const original = await readFile('samples/' + travel, 'utf8')
+  const bodyStyle = () =>
+    page
+      .locator('.paper > p')
+      .first()
+      .evaluate((el) => {
+        const { fontSize, fontWeight } = getComputedStyle(el)
+        return [fontSize, fontWeight]
+      })
   await page.locator('.paper img[src^="data:image"]').waitFor()
+  assert.deepEqual(await bodyStyle(), ['18px', '500'])
   assert.equal(await editor.locator('mark').textContent(), '鸭川河畔')
   await by('Markdown 源码').click()
   await page.locator('.cm-content').waitFor()
   await by('阅读预览').click()
   await page.locator('.preview mark').waitFor()
+  assert.deepEqual(await bodyStyle(), ['18px', '500'])
   await by('富文本编辑').click()
   await editor.waitFor()
   await page.locator('button[title="旅行手记/旅行预算.csv"]').click()
   assert.match(await page.locator('.cm-content').innerText(), /日元/)
   await page.locator('button[title="旅行手记/京都秋色.jpg"]').click()
   await page.locator('.photo img').waitFor()
+  assert.equal(await raw(travel), original)
+})
+
+test('keyboard zoom changes only the document and handles reading, editing, source and images', async (t) => {
+  const { page, by, raw, editor, source } = await setup(t)
+  const original = await raw(travel)
+  const width = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().width)
+  const sidebar = await width('.sidebar')
+  const check = async (level) => {
+    await page.waitForFunction(
+      (n) => document.querySelector('.zoom button[title="恢复默认大小"]')?.textContent === n + '%',
+      level,
+    )
+    assert.equal(await width('.sidebar'), sidebar)
+  }
+  const press = (key) => page.keyboard.press((apple ? 'Meta+' : 'Control+') + key)
+  await editor.locator('h1').click()
+  await press('=')
+  await check(110)
+  await by('阅读预览').click()
+  await page.locator('.preview h1').click()
+  await press('Shift+=')
+  await check(120)
+  await press('-')
+  await check(110)
+  await by('Markdown 源码').click()
+  await source.click()
+  await press('0')
+  await check(100)
+  await press('-')
+  await check(90)
+  await by('放大').click()
+  await check(100)
+  await page.locator('button[title="旅行手记/京都秋色.jpg"]').click()
+  await page.waitForFunction(() => document.querySelector('.photo img')?.naturalWidth > 0)
+  const fitted = await width('.photo img')
+  await press('=')
+  await check(110)
+  assert.ok(Math.abs((await width('.photo img')) / fitted - 1.1) < 0.01)
+  await page.evaluate(() => {
+    for (let i = 0; i < 12; i++) window.znoteCommand('+')
+  })
+  await check(180)
+  await page.evaluate(() => {
+    for (let i = 0; i < 14; i++)
+      window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: '-', cancelable: true }))
+  })
+  await check(70)
+  assert.ok(Math.abs((await width('.photo img')) / fitted - 0.7) < 0.01)
+  await by('新建笔记 (' + labelKey + 'N)').click()
+  await page.locator('dialog input').waitFor()
+  await press('=')
+  await check(70)
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await page.locator('.photo img').waitFor()
+  await check(70)
+  await press('0')
+  await check(100)
   assert.equal(await raw(travel), original)
 })
 
@@ -306,24 +375,47 @@ async function checkMenu(page) {
   assert.deepEqual(problems, [])
 }
 
+test('only the workspace menu opens a folder, with the shortcut still available when collapsed', async (t) => {
+  const { page, by } = await setup(t)
+  const open = page.getByRole('button', { name: /^打开文件夹/ })
+  for (const button of [by('设置'), by('更多操作')]) {
+    await button.click()
+    await checkMenu(page)
+    assert.equal(await open.count(), 0)
+    await page.keyboard.press('Escape')
+  }
+  await page.locator('.vault-btn').click()
+  assert.equal(await open.count(), 1)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle('切换测试', { create: true })
+  })
+  await by('收起侧边栏').click()
+  await page.keyboard.press(apple ? 'Meta+o' : 'Control+o')
+  await by('切换测试').waitFor()
+})
+
 test('folder settings fit beside an empty directory at the minimum sidebar width', async (t) => {
   const { page, by } = await setup(t)
   await page.evaluate(() => {
     window.showDirectoryPicker = async () =>
       (await navigator.storage.getDirectory()).getDirectoryHandle('空目录', { create: true })
   })
-  await page.getByText('打开文件夹', { exact: true }).click()
+  await page.locator('.vault-btn').click()
+  await page.locator('.folder-picker button', { hasText: '打开文件夹' }).click()
   await by('空目录').waitFor()
+  assert.equal(await page.getByText('打开文件夹', { exact: true }).count(), 0)
   const handle = await page.locator('.resize').boundingBox()
   await page.mouse.move(handle.x + handle.width / 2, 180)
   await page.mouse.down()
   await page.mouse.move(180, 180)
   await page.mouse.up()
   assert.equal((await page.locator('.sidebar').boundingBox()).width, 205)
-  await by('文件夹设置').click()
+  await by('设置').click()
   await checkMenu(page)
   await by('显示隐藏文件').click()
-  await by('文件夹设置').click()
+  await by('设置').click()
   await checkMenu(page)
   await by('刷新目录').click()
   await page.locator('.side-bottom .menu').waitFor({ state: 'detached' })
@@ -459,10 +551,11 @@ async function desktop(t, automatic = false) {
         }
       }
       if (action === 'forget') return (workspaces = workspaces.filter((p) => p !== path))
-      if (action === 'list') return [{ path: '笔记.md', dir: false }]
+      if (action === 'list') return window.entries?.[path] ?? [{ path: '笔记.md', dir: false }]
       if (action === 'read') return { kind: 'text', content: '# 研究计划\n', version: '1', size: 15 }
       if (action === 'write') {
         if (window.failSave) throw Error('文件已在外部修改')
+        if (window.entries) window.entries[''].find((e) => e.path === path).modified = Date.now()
         return '2'
       }
       throw Error(action)
@@ -473,12 +566,83 @@ async function desktop(t, automatic = false) {
   await page.locator('.ProseMirror h1').waitFor()
   const menu = () => page.locator('.vault-btn').click()
   const updates = async () => {
-    await page.getByRole('button', { name: '文件夹设置' }).click()
+    await page.getByRole('button', { name: '设置' }).click()
     await page.locator('.side-bottom .menu button', { hasText: '软件更新' }).click()
     await page.locator('dialog .updates').waitFor()
   }
   return { page, menu, updates }
 }
+
+test('file order covers all six choices, child folders, saves and workspace persistence', async (t) => {
+  const { page, menu } = await desktop(t)
+  await page.evaluate(() => {
+    window.entries = {
+      '': [
+        { path: '10.md', dir: false, modified: 3, created: 2 },
+        { path: '资料', dir: true, modified: 1, created: 1 },
+        { path: '2.md', dir: false, modified: 2, created: 1 },
+        { path: '笔记.md', dir: false, modified: 1, created: 3 },
+      ],
+      资料: [
+        { path: '资料/A.md', dir: false, modified: 2, created: 1 },
+        { path: '资料/B.md', dir: false, modified: 1, created: 2 },
+      ],
+    }
+  })
+  const by = (name) => page.getByRole('button', { name, exact: true })
+  await by('设置').click()
+  await by('刷新目录').click()
+  await page.locator('.root-files .file[title="资料"]').click()
+  const check = async (expected, child) => {
+    await page.waitForFunction(
+      ([order, firstChild]) => {
+        const names = Array.from(
+          document.querySelectorAll('.root-files > div > .row .file'),
+          (el) => el.title,
+        )
+        return names.join(',') === order && document.querySelector('.branch .file')?.title === firstChild
+      },
+      ['资料,' + expected, '资料/' + child + '.md'],
+    )
+  }
+  await check('2.md,10.md,笔记.md', 'A')
+  for (const [choice, expected, child] of [
+    ['文件名 降序', '笔记.md,10.md,2.md', 'B'],
+    ['文件名 升序', '2.md,10.md,笔记.md', 'A'],
+    ['创建时间 旧到新', '2.md,10.md,笔记.md', 'A'],
+    ['创建时间 新到旧', '笔记.md,10.md,2.md', 'B'],
+    ['修改时间 旧到新', '笔记.md,2.md,10.md', 'B'],
+    ['修改时间 新到旧', '10.md,2.md,笔记.md', 'A'],
+  ]) {
+    await by('文件排序').click()
+    await checkMenu(page)
+    const compact = await page.locator('.file-order').evaluate((menu) => {
+      const rows = Array.from(menu.querySelectorAll('button'), (b) => b.getBoundingClientRect())
+      return (
+        menu.offsetWidth <= 156 &&
+        rows.length === 6 &&
+        rows.every((r, i) => !i || r.top >= rows[i - 1].bottom)
+      )
+    })
+    assert.ok(compact, 'expected six options in a compact single column')
+    assert.equal(await page.locator('.file-order [aria-pressed=true] svg').count(), 1)
+    await by(choice).click()
+    await check(expected, child)
+  }
+  await page.locator('.paper h1').click()
+  await page.keyboard.insertText('更新')
+  await page.locator('.save-text').click()
+  await check('笔记.md,10.md,2.md', 'A')
+  await menu()
+  await page.getByTitle('/实验/research').click()
+  await page.locator('.paper h1').waitFor({ state: 'detached' })
+  await by('文件排序').click()
+  assert.equal(await by('文件名 升序').getAttribute('aria-pressed'), 'true')
+  await page.reload()
+  await page.locator('.paper h1').waitFor()
+  await by('文件排序').click()
+  assert.equal(await by('修改时间 新到旧').getAttribute('aria-pressed'), 'true')
+})
 
 test('desktop migrates every legacy space once before opening files and keeps new settings on restart', async (t) => {
   const { page } = await desktop(t)

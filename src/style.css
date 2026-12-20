@@ -291,6 +291,36 @@ main {
   height: 25px;
   color: #707977;
 }
+.menu.file-order {
+  width: 148px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 9px;
+}
+.file-order > div + div {
+  border-top: 1px solid var(--edge);
+  margin-top: 3px;
+  padding-top: 3px;
+}
+.menu.file-order button {
+  gap: 8px;
+  height: 25px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.file-order button span:first-child {
+  width: 4em;
+  text-align: left;
+}
+.file-order button span + span {
+  font-size: 12px;
+  opacity: 0.85;
+}
+.menu.file-order button svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
 .row {
   height: 34px;
   display: flex;
@@ -444,9 +474,18 @@ main {
   color: #5f6765;
   font-size: 13px;
 }
-.side-bottom > button {
+.settings-button {
+  width: auto;
   gap: 9px;
   padding: 6px;
+}
+.side-bottom .menu.up {
+  left: 0;
+  right: auto;
+}
+.side-bottom .update-ready {
+  color: var(--accent);
+  background: var(--selected);
 }
 .green,
 .file .green {
@@ -646,10 +685,10 @@ main {
   cursor: text;
 }
 .paper {
-  color: #303534;
-  font-size: calc(16px * var(--scale));
-  line-height: 1.92;
-  font-weight: 400;
+  color: #232625;
+  font-size: calc(18px * var(--scale));
+  line-height: 1.8;
+  font-weight: 500;
   letter-spacing: 0.012em;
   overflow-wrap: anywhere;
   outline: none;
@@ -672,24 +711,24 @@ main {
   scroll-margin-top: 28px;
 }
 .paper h1 {
-  font-size: 2.14em;
+  font-size: 1.92em;
   margin-bottom: 0.72em;
   font-weight: 700;
   line-height: 1.33;
 }
 .paper h2 {
-  font-size: 1.4em;
+  font-size: 1.35em;
   margin: 1.24em 0 0.56em;
 }
 .paper h3 {
-  font-size: 1.18em;
+  font-size: 1.15em;
 }
 .paper p {
   margin: 0 0 0.92em;
 }
 .paper strong {
   color: inherit;
-  font-weight: 630;
+  font-weight: 700;
 }
 .paper > :first-child,
 .paper li > div > :first-child {
@@ -744,7 +783,7 @@ main {
 .paper ul[data-type='taskList'] label {
   display: flex;
   align-items: center;
-  height: 1.92em;
+  height: 1lh;
   cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
@@ -908,8 +947,10 @@ main {
   background: #fafbfb;
 }
 .photo img {
-  max-width: 100%;
-  max-height: 100%;
+  flex: none;
+  max-width: calc(100% * var(--scale));
+  max-height: calc(100% * var(--scale));
+  zoom: var(--scale);
   margin: auto;
   object-fit: contain;
 }
@@ -1443,12 +1484,6 @@ dialog select {
   opacity: 1;
 }
 
-.side-bottom .update-ready {
-  margin-left: auto;
-  margin-right: 6px;
-  color: var(--accent);
-  background: var(--selected);
-}
 .updates {
   font-size: 13px;
   margin-top: 14px;

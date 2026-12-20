@@ -62,6 +62,7 @@ static void TestMigration(string root)
     using var updates = new WindowsUpdates(data, false);
     Check(!updates.Enabled, "Auto-update before opt-in.");
     updates.SetEnabled(true);
+    data.SaveState(new(a, Sort: "created-asc"));
     data.SaveState(new(a, Stars: []));
     data.Update(s => s.Apply(new(Zoom: 90)));
     data.Remember(a, false);
@@ -73,6 +74,7 @@ static void TestMigration(string root)
         && current.CheckedUpdates == 1700000000000 && current.Hidden == true, "Settings unexpectedly reverted.");
     Check(reopened.Paths.SequenceEqual([a]) && reopened.State(a).Stars!.Length == 0
         && reopened.State(a).Last == first.Last, "Overwrote a newer record.");
+    Check(reopened.State(a).Sort == "created-asc" && reopened.State(b).Sort == null, "Workspace order leaked.");
     Check(File.ReadAllText(legacy) == b && File.Exists(disabled), "Modified old preference backups.");
     File.WriteAllText(registry, "{");
     Reject(() => reopened.Prepare());
@@ -134,8 +136,15 @@ try
     Check(note.Kind == "text" && note.Content == raw, "Unicode / BOM / CRLF mismatch.");
     Reject(() => Send(new(3, "create", path)));
     var original = folder.Resolve(path);
+    if (OperatingSystem.IsWindows()) File.SetCreationTimeUtc(original, DateTimeOffset.FromUnixTimeSeconds(1600000000).UtcDateTime);
+    File.SetLastWriteTimeUtc(original, DateTimeOffset.FromUnixTimeSeconds(1700000000).UtcDateTime);
+    var before = ((Entry[])Send(new(31, "list", "工作"))).Single();
+    Check(before.Modified == 1700000000000 && before.Created > 0, "File timestamps unavailable.");
     var newer = raw + "- [x] 已完成\r\n";
     var version = (string)Send(new(4, "write", path, Version: note.Version, Text: newer));
+    var after = ((Entry[])Send(new(32, "list", "工作"))).Single();
+    Check(after.Modified > before.Modified, "Saving did not update modification time.");
+    if (OperatingSystem.IsWindows()) Check(before.Created == 1600000000000 && after.Created == before.Created, "Creation time changed.");
     Check(Encoding.UTF8.GetBytes(newer).SequenceEqual(File.ReadAllBytes(original)), "Saved bytes differ.");
     Reject(() => Send(new(5, "write", path, Version: note.Version, Text: "overwritten")));
     File.WriteAllText(original, "外部改动");

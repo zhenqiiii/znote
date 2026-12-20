@@ -66,6 +66,15 @@ import WebKit
             ("拷贝","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             edit.addItem(withTitle: label, action: Selector(selector), keyEquivalent: key)
         }
+        let view = section("视图")
+        for (label, key) in [("放大", "+"), ("缩小", "-"), ("实际大小", "0")] {
+            view.addItem(withTitle: label, action: #selector(command(_:)), keyEquivalent: key).target = self
+        }
+        // The unshifted key next to "-" should also zoom in on US keyboards.
+        let alternate = view.addItem(withTitle: "放大", action: #selector(command(_:)), keyEquivalent: "=")
+        alternate.target = self
+        alternate.isHidden = true
+        alternate.allowsKeyEquivalentWhenHidden = true
         let win = section("窗口")
         win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         win.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")

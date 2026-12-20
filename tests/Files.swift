@@ -56,6 +56,7 @@ import Foundation
         let first = try old.state(a), second = try old.state(b)
         assert(first.stars == record.stars && first.last == record.last && second.stars == [] && second.last == "")
         try old.update { $0.automaticUpdates = true; $0.zoom = 90 }
+        try old.saveState(WorkspaceState(path: a, sort: "modified-desc"))
         try old.saveState(WorkspaceState(path: a, stars: []))
         _ = try old.forget(b)
         let fresh = AppData(directory: old.directory)
@@ -64,6 +65,7 @@ import Foundation
         let newState = try fresh.state(a), newList = try fresh.paths
         assert(next.zoom == 90 && next.automaticUpdates == true && next.width == 309 && next.hidden == true)
         assert(newState.stars == [] && newState.last == record.last && newList == [a])
+        assert(newState.sort == "modified-desc" && second.sort == nil)
         assert(!defaults.bool(forKey: "automaticUpdates") && defaults.stringArray(forKey: "workspaces") == [a,b])
         let damaged = old.directory.appendingPathComponent("settings.json")
         try Data("{".utf8).write(to: damaged)
@@ -114,10 +116,16 @@ import Foundation
         expectFailure("duplicate") { _ = try folder.perform(["action":"create","path":path]) }
         let bytes = try Data(contentsOf: file)
         assert(bytes == Data(raw.utf8))
-        try fm.setAttributes([.posixPermissions: 0o750], ofItemAtPath:file.path)
+        try fm.setAttributes([.posixPermissions: 0o750, .creationDate: Date(timeIntervalSince1970: 1600000000),
+                              .modificationDate: Date(timeIntervalSince1970: 1700000000)], ofItemAtPath:file.path)
+        let before = try folder.list("文档", hidden:false)[0]
+        assert(before["created"] as? Double == 1600000000000 && before["modified"] as? Double == 1700000000000)
         let updated = raw + "第二行"
         let next = try folder.write(path, text:updated, version:version)
         let result = try Data(contentsOf:file)
+        let after = try folder.list("文档", hidden:false)[0]
+        assert(after["created"] as? Double == before["created"] as? Double, "Saving changed creation time")
+        assert((after["modified"] as! Double) > 1700000000000)
         assert(result == Data(updated.utf8))
         let permissions = try fm.attributesOfItem(atPath: file.path)[.posixPermissions] as! Int
         assert(permissions == 0o750, "Permissions changed to " + String(permissions))

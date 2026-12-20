@@ -1,0 +1,39 @@
+import { Minus, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { preference, setPreferences } from './preferences'
+import { Tool } from './ui'
+
+const min = 70
+const max = 180
+const step = 10
+
+export function isZoomKey(key: string) {
+  return key === '+' || key === '=' || key === '-' || key === '0'
+}
+
+export function useZoom() {
+  const [level, setLevel] = useState(() => preference('zoom', 100))
+  const change = (key: '+' | '=' | '-' | '0') => {
+    // Preference changes are synchronous even when several keystrokes share a render.
+    const current = preference('zoom', 100)
+    const next = key === '0' ? 100 : Math.max(min, Math.min(max, current + (key === '-' ? -step : step)))
+    if (next === current) return
+    setPreferences({ zoom: next })
+    setLevel(next)
+  }
+  return { level, change }
+}
+
+export type Zoom = ReturnType<typeof useZoom>
+
+export function ZoomControls({ level, change }: Zoom) {
+  return (
+    <div className="zoom">
+      <Tool label="缩小" size={14} icon={Minus} disabled={level <= min} onClick={() => change('-')} />
+      <button onClick={() => change('0')} title="恢复默认大小">
+        {level}%
+      </button>
+      <Tool label="放大" size={14} icon={Plus} disabled={level >= max} onClick={() => change('+')} />
+    </div>
+  )
+}

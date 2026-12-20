@@ -24,6 +24,7 @@ struct WorkspaceState: Codable {
     let path: String
     var stars: [String]?
     var last: String?
+    var sort: String?
 }
 
 // All accesses are serialized by the native host. Old defaults are read only on first use.
@@ -111,6 +112,7 @@ struct AppData {
         var value = try state(patch.path)
         if let stars = patch.stars { value.stars = stars }
         if let last = patch.last { value.last = last }
+        if let sort = patch.sort { value.sort = sort }
         try save(value, to: stateFile(patch.path))
     }
 

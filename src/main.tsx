@@ -28,6 +28,7 @@ import { Pane } from './Pane'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
 import { useUpdates } from './Updates'
+import { isZoomKey, useZoom } from './Zoom'
 import {
   flushPreferences,
   initializePreferences,
@@ -51,10 +52,11 @@ function App() {
   const [dir, selectDir] = useState('')
   const [stars, setStars] = useState<string[]>([])
   const [refresh, refreshTree] = useReducer((v) => v + 1, 0)
+  const [savedIn, markSaved] = useState<{ dir: string }>()
   const [collapsed, collapse] = useState(false)
   const [outline, showOutline] = useState(false)
   const [hidden, setHidden] = useState(() => preference('hidden', false))
-  const [zoom, setZoom] = useState(() => preference('zoom', 100))
+  const zoom = useZoom()
   const [width, setWidth] = useState(() => preference('width', 260))
   const [more, setMore] = useState(false)
   const [modal, dialog] = useState<Action>()
@@ -92,7 +94,7 @@ function App() {
 
   async function load(root: Folder, p: string) {
     const data = await root.read(p)
-    const next = new LocalDoc(root, p, data, redraw)
+    const next = new LocalDoc(root, p, data, redraw, (file) => markSaved({ dir: parent(file) }))
     if (next.mode === 'rich') {
       try {
         if (requiresPreview(next.text)) next.mode = 'preview'
@@ -238,6 +240,7 @@ function App() {
   useEffect(() => {
     const command = (key: string) => {
       if (modal || lock.current || document.querySelector('dialog[open]')) return
+      if (isZoomKey(key) && doc && doc.data.kind !== 'other') zoom.change(key)
       if (key === 'o') void activate('pick')
       if (key === 'n' && folder) ask('file')
       if (key === 's') void save()
@@ -253,13 +256,10 @@ function App() {
         void navigate(history.paths[history.index + 1], history.index + 1)
     }
     const handleShortcut = (e: KeyboardEvent) => {
-      if (
-        (!e.metaKey && !e.ctrlKey) ||
-        e.isComposing ||
-        e.shiftKey ||
-        !['n', 'p', 's', 'o', '[', ']'].includes(e.key)
-      )
-        return
+      if ((!e.metaKey && !e.ctrlKey) || e.isComposing || e.altKey) return
+      // Handle zoom before the editor can interpret the key as a formatting command.
+      if (isZoomKey(e.key)) e.stopPropagation()
+      else if (e.shiftKey || !['n', 'p', 's', 'o', '[', ']'].includes(e.key)) return
       e.preventDefault()
       command(e.key)
     }
@@ -284,10 +284,10 @@ function App() {
     }
     window.znoteCommand = command
     window.znoteClose = close
-    window.addEventListener('keydown', handleShortcut)
+    window.addEventListener('keydown', handleShortcut, true)
     if (!native) window.addEventListener('beforeunload', unload)
     return () => {
-      window.removeEventListener('keydown', handleShortcut)
+      window.removeEventListener('keydown', handleShortcut, true)
       window.removeEventListener('beforeunload', unload)
     }
   })
@@ -301,10 +301,6 @@ function App() {
     )
       return
     void macHost.postMessage({ action: 'drag' })
-  }
-  const zoomTo = (n: number) => {
-    setZoom(n)
-    setPreferences({ zoom: n })
   }
   const title =
     modal &&
@@ -333,6 +329,7 @@ function App() {
           key={folder.id}
           folder={folder}
           active={path}
+          savedIn={savedIn}
           refresh={refresh}
           hidden={hidden}
           defaultDir={dir}
@@ -467,11 +464,6 @@ function App() {
                         {revealLabel}
                       </button>
                     )}
-                    <hr />
-                    <button onClick={() => void activate('pick')}>
-                      <FolderOpen />
-                      打开文件夹…<kbd>{shortcut('O')}</kbd>
-                    </button>
                   </Menu>
                 )}
               </div>
@@ -490,7 +482,6 @@ function App() {
             outline={outline}
             closeOutline={() => showOutline(false)}
             zoom={zoom}
-            zoomTo={zoomTo}
           />
         ) : (
           !busy && (
@@ -504,10 +495,12 @@ function App() {
                   新建笔记
                 </button>
               )}
-              <button onClick={() => activate('pick')}>
-                <FolderOpen />
-                打开文件夹
-              </button>
+              {!folder && (
+                <button onClick={() => activate('pick')}>
+                  <FolderOpen />
+                  打开文件夹
+                </button>
+              )}
             </div>
           )
         )}
