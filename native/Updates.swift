@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CryptoKit
 
 // Only request releases from the project. Neither URLs nor hashes come from the editor.
@@ -140,6 +140,14 @@ final class MacUpdates {
     var enabled: Bool { (try? data.settings.automaticUpdates) ?? false }
     var ready: Bool { archive != nil }
     var restart = false
+
+    func scheduleRestart() {
+        restart = true
+        // AppKit runs a nested event loop during .terminateLater. Calling terminate
+        // from DispatchQueue.main would block the pending save and launch callbacks
+        // on that same queue until the old process exits.
+        RunLoop.main.perform { NSApp.terminate(nil) }
+    }
 
     func setEnabled(_ enabled: Bool) throws {
         try data.update { $0.automaticUpdates = enabled }

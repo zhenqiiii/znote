@@ -381,6 +381,41 @@ test('formatting responds on press, survives a short drag and never toggles twic
   assert.ok(note.includes('测试一下') && note.includes('<u>') && note.includes('https://example.com'), note)
 })
 
+test('Chinese italics are visible, survive save and preview, and can be toggled from the keyboard', async (t) => {
+  const { page, editor, by, raw, save } = await setup(t)
+  const text = '中文斜体测试'
+  await raw(travel, text)
+  await page.reload()
+  const paragraph = editor.locator('p').first()
+  await paragraph.waitFor()
+  const before = await paragraph.screenshot()
+  await paragraph.click()
+  await page.keyboard.press(selectAll)
+  const italic = by('斜体 (' + labelKey + 'I)')
+  await italic.click()
+  assert.equal(await italic.getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('ArrowRight')
+  await save()
+  assert.equal((await raw(travel)).trim(), '*' + text + '*')
+  const checkItalic = async (em) => {
+    assert.equal(await em.textContent(), text)
+    assert.equal(await em.evaluate((el) => getComputedStyle(el).fontStyle), 'italic')
+    assert.equal(await em.evaluate((el) => getComputedStyle(el).fontSynthesisStyle), 'auto')
+  }
+  await page.reload()
+  await checkItalic(editor.locator('em'))
+  if (apple) assert.notDeepEqual(await paragraph.screenshot(), before, 'Chinese glyphs stayed upright')
+  await by('阅读预览').click()
+  await checkItalic(page.locator('.preview em'))
+  await by('富文本编辑').click()
+  await paragraph.click()
+  await page.keyboard.press(selectAll)
+  await page.keyboard.press(apple ? 'Meta+i' : 'Control+i')
+  assert.equal(await editor.locator('em').count(), 0)
+  await save()
+  assert.equal((await raw(travel)).trim(), text)
+})
+
 test('the formatting bar tracks a selection when a short note is zoomed', async (t) => {
   const { page, raw, editor } = await setup(t)
   await raw(travel, '# 例子\n\n第一行\n\n第二行\n\n选中这里再缩放\n')

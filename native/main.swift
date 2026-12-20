@@ -152,10 +152,9 @@ import WebKit
             case "checkUpdate", "downloadUpdate":
                 updates.request(action, reply: reply)
             case "installUpdate":
-                guard updates.ready, !closing else { throw NoteError("更新尚未就绪。") }
-                updates.restart = true
+                guard updates.ready, !updates.restart, !closing else { throw NoteError("更新尚未就绪。") }
+                updates.scheduleRestart()
                 reply(true, nil)
-                DispatchQueue.main.async { NSApp.terminate(nil) }
             case "start":
                 ready = true
                 if let path = try data.settings.lastFolder, let target = try? data.resolve(path),

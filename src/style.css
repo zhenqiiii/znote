@@ -690,6 +690,8 @@ main[hidden] {
 }
 .paper {
   color: #232625;
+  /* Allow slanted glyphs when the system's Chinese font has no italic face. */
+  font-synthesis: style;
   font-size: calc(18px * var(--scale));
   line-height: 1.8;
   font-weight: 500;

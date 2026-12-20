@@ -2,5 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build/cache
-swiftc -module-cache-path .build/cache native/Folder.swift native/AppData.swift native/Updates.swift tests/Files.swift -o .build/FileTests
-.build/FileTests
+for suite in Files Restart; do
+  swiftc -module-cache-path .build/cache native/Folder.swift native/AppData.swift native/Updates.swift "tests/$suite.swift" -o ".build/${suite}Tests"
+  ".build/${suite}Tests"
+done
