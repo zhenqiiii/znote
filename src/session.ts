@@ -60,9 +60,11 @@ export class Session {
       this.visit(this.active)
     } else this.change()
   }
-  get(path: string) {
+  get(path: string | undefined) {
+    if (!path) return
     const key = (p: string) => (this.root.insensitive ? p.normalize().toLowerCase() : p)
-    return this.tabs.find((d) => key(d.path) === key(path))
+    const target = key(path)
+    return this.tabs.find((d) => key(d.path) === target)
   }
   capture() {
     const doc = this.active

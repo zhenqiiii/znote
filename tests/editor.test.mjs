@@ -1126,6 +1126,7 @@ async function desktop(t, automatic = false) {
           workspaces,
           state: states[id],
           token: String(token),
+          insensitive: true,
           sample: false,
         }
       }
@@ -1632,6 +1633,30 @@ test('right-click trash can be cancelled and only clears the active note after a
   assert.equal(saved.at(-1).last, '')
   assert.ok(saved.some((s) => s.stars?.length === 0))
   assert.ok(await file('笔记 副本.md').isVisible())
+})
+
+test('deleting the active note immediately after restart selects the other restored tab', async (t) => {
+  const { page, button, file, right, choose } = await fileMenu(t)
+  await file('笔记 副本.md').click()
+  await page.locator('.current-crumb b', { hasText: '笔记 副本.md' }).waitFor()
+  await file('笔记.md').click()
+  await page.locator('.current-crumb b', { hasText: '笔记.md' }).waitFor()
+  await page.reload()
+  await page.getByRole('tab', { name: '笔记 副本.md' }).waitFor()
+  await page.evaluate(() => {
+    window.entries = {
+      '': [
+        { path: '笔记.md', dir: false },
+        { path: '笔记 副本.md', dir: false },
+      ],
+    }
+  })
+  await right('笔记.md')
+  await choose('删除')
+  await button('移到废纸篓').click()
+  await page.getByRole('tab', { name: '笔记 副本.md', selected: true }).waitFor()
+  assert.equal(await page.getByRole('tab').count(), 1)
+  assert.equal(await page.locator('.current-crumb b').textContent(), '笔记 副本.md')
 })
 
 test('a save conflict or a failed recycle keeps the note, its unsaved text and the tree intact', async (t) => {
