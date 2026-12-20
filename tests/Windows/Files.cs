@@ -65,6 +65,7 @@ static void TestMigration(string root)
     Check(!updates.Enabled, "Auto-update before opt-in.");
     updates.SetEnabled(true);
     data.SaveState(new(a, Sort: "created-asc"));
+    data.SaveState(new(a, Attachments: new("workspace", "资料/图片")));
     data.SaveState(new(a, Stars: []));
     data.Update(s => s.Apply(new(Zoom: 90)));
     data.Remember(a, false);
@@ -80,6 +81,8 @@ static void TestMigration(string root)
     reopened.Update(s => s.Apply(new(WorkspaceNames: new())));
     Check(reopened.Preferences.WorkspaceNames?.Count == 0 && reopened.Preferences.LastFolder == a, "Reset lost path.");
     Check(reopened.State(a).Sort == "created-asc" && reopened.State(b).Sort == null, "Workspace order leaked.");
+    Check(reopened.State(a).Attachments == new AttachmentLocation("workspace", "资料/图片")
+        && reopened.State(b).Attachments == null, "Workspace attachment location leaked.");
     Check(File.ReadAllText(legacy) == b && File.Exists(disabled), "Modified old preference backups.");
     File.WriteAllText(registry, "{");
     Reject(() => reopened.Prepare());

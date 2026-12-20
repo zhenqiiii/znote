@@ -1,8 +1,7 @@
-import { native, revealLabel, shortcut } from './platform'
+import { revealLabel, shortcut } from './platform'
 import { useEffect, useState, useRef, type MouseEvent, type RefObject } from 'react'
 import {
   ArrowUpRight,
-  Check,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -25,11 +24,8 @@ import {
   Star,
   Table2,
   X,
-  Eye,
-  EyeOff,
   FileArchive,
   ArrowUpCircle,
-  LoaderCircle,
 } from 'lucide-react'
 import { base, errorText, ext, isImage, isNote, parent, type Folder, type Entry } from './files'
 import { Menu, Tool } from './ui'
@@ -63,12 +59,12 @@ type Props = {
   pick: (sample?: boolean) => void
   reopen: (path: string) => void
   forget: (path: string) => void
-  updates: { open?: () => void; ready: boolean; pending: boolean }
-  collapse: () => void
+  openSettings: () => void
   refreshTree: () => void
+  showUpdate?: () => void
+  collapse: () => void
   star: (path: string) => void
   stars: string[]
-  toggleHidden: () => void
   selectDir: (path: string) => void
   create: (dir: string, type: 'file' | 'folder' | 'rename', path?: string) => void
   search: RefObject<HTMLInputElement | null>
@@ -402,6 +398,7 @@ export function Sidebar(props: Props) {
                   setWorkspaceState(folder, { sort: next.field + '-' + next.direction })
                 }}
               />
+              <Tool label="刷新目录" icon={RefreshCw} size={15} onClick={props.refreshTree} />
               <Tool
                 label="折叠全部"
                 icon={ChevronsDownUp}
@@ -417,47 +414,11 @@ export function Sidebar(props: Props) {
         )}
       </div>
       <div className="side-bottom">
-        <div className="pop">
-          <Tool
-            label="设置"
-            className="settings-button"
-            icon={Settings2}
-            on={menu === 'prefs'}
-            onClick={() => setMenu(menu === 'prefs' ? '' : 'prefs')}
-          >
-            设置
-          </Tool>
-          {menu === 'prefs' && (
-            <Menu close={close} className="up">
-              <button onClick={props.refreshTree}>
-                <RefreshCw />
-                刷新目录
-              </button>
-              <button onClick={props.toggleHidden}>
-                {hidden ? <EyeOff /> : <Eye />}显示隐藏文件{hidden && <Check className="tail" />}
-              </button>
-              {props.updates.open && (
-                <>
-                  <hr />
-                  <button onClick={props.updates.open}>
-                    <ArrowUpCircle />
-                    软件更新
-                    {props.updates.ready && <span className="tail green">已就绪</span>}
-                    {props.updates.pending && <LoaderCircle className="tail spin" />}
-                  </button>
-                </>
-              )}
-              {!native && <small>浏览器预览版</small>}
-            </Menu>
-          )}
-        </div>
-        {props.updates.ready && (
-          <Tool
-            className="update-ready"
-            label="新版已就绪"
-            icon={ArrowUpCircle}
-            onClick={props.updates.open}
-          />
+        <Tool label="设置" className="settings-button" icon={Settings2} onClick={props.openSettings}>
+          设置
+        </Tool>
+        {props.showUpdate && (
+          <Tool className="update-ready" label="新版已就绪" icon={ArrowUpCircle} onClick={props.showUpdate} />
         )}
       </div>
       {context && item && (

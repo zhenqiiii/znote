@@ -1,5 +1,6 @@
 import { native } from './platform'
 import type { Folder } from './files'
+import type { AttachmentLocation } from './attachments'
 
 type Preferences = {
   hidden?: boolean
@@ -8,7 +9,12 @@ type Preferences = {
   checkedUpdates?: number
   workspaceNames?: Record<string, string>
 }
-export type WorkspaceState = { stars?: string[]; last?: string; sort?: string }
+export type WorkspaceState = {
+  stars?: string[]
+  last?: string
+  sort?: string
+  attachments?: AttachmentLocation
+}
 let settings: Preferences = {}
 let writes = Promise.resolve()
 
@@ -46,10 +52,16 @@ function localState(path: string): WorkspaceState {
   const stars = readLocal('stars:' + path)
   const last = readLocal('last:' + path)
   const sort = readLocal('sort:' + path)
+  const attachments = readLocal('attachments:' + path) as AttachmentLocation | undefined
   const state: WorkspaceState = {}
   if (Array.isArray(stars)) state.stars = stars.filter((item) => typeof item === 'string')
   if (typeof last === 'string') state.last = last
   if (typeof sort === 'string') state.sort = sort
+  if (
+    (attachments?.anchor === 'workspace' || attachments?.anchor === 'note') &&
+    typeof attachments.path === 'string'
+  )
+    state.attachments = attachments
   return state
 }
 
@@ -130,7 +142,7 @@ export function setPreferences(prefs: Preferences) {
 }
 
 export function setWorkspaceState(folder: Folder, patch: WorkspaceState) {
-  save(
+  return save(
     { action: 'saveWorkspace', token: folder.token, state: { path: folder.id, ...patch } },
     patch,
     ':' + folder.id,

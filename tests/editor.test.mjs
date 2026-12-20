@@ -333,6 +333,54 @@ test('only show formatting for selected text and keep it attached to that text',
   assert.equal(await bar.count(), 0)
 })
 
+test('formatting responds on press, survives a short drag and never toggles twice on release', async (t) => {
+  const { page, editor, raw, by, save } = await setup(t)
+  await raw(travel, '还好吧，测试一下')
+  await page.reload()
+  await editor.locator('p').click()
+  await page.keyboard.press('End')
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft')
+  const underline = by('下划线 (' + labelKey + 'U)')
+  await underline.waitFor()
+  const selected = () => page.evaluate(() => getSelection().toString())
+  const press = async (button, drift = false) => {
+    const box = await button.boundingBox()
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2)
+    await page.mouse.down()
+    if (drift) await page.mouse.move(box.x + box.width + 2, box.y + box.height / 2)
+  }
+  assert.equal(await selected(), '测试一下')
+  await press(underline, true)
+  assert.equal(await editor.locator('u').textContent(), '测试一下')
+  await page.mouse.up()
+  assert.equal(await underline.getAttribute('aria-pressed'), 'true')
+  for (let i = 0; i < 4; i++) {
+    await underline.click()
+    assert.equal(await underline.getAttribute('aria-pressed'), String(i % 2 === 1))
+    assert.equal(await selected(), '测试一下')
+  }
+  await by('加粗 (' + labelKey + 'B)').click()
+  await by('高亮').click()
+  await by('文字颜色').click()
+  await press(by('绿色'), true)
+  await page.mouse.up()
+  assert.equal(await editor.locator('span[style]').textContent(), '测试一下')
+  assert.equal(await editor.locator('strong').textContent(), '测试一下')
+  assert.equal(await editor.locator('mark').textContent(), '测试一下')
+  await by('段落样式').click()
+  await by('标题 2').click()
+  await editor.locator('h2').waitFor()
+  assert.equal(await selected(), '测试一下')
+  await by('链接').click()
+  await page.getByLabel('链接地址').fill('https://example.com')
+  await by('确定').click()
+  await editor.locator('a[href="https://example.com"]').waitFor()
+  await save()
+  const note = await raw(travel)
+  assert.match(note, /^## 还好吧，/)
+  assert.ok(note.includes('测试一下') && note.includes('<u>') && note.includes('https://example.com'), note)
+})
+
 test('the formatting bar tracks a selection when a short note is zoomed', async (t) => {
   const { page, raw, editor } = await setup(t)
   await raw(travel, '# 例子\n\n第一行\n\n第二行\n\n选中这里再缩放\n')
@@ -352,7 +400,7 @@ test('the formatting bar tracks a selection when a short note is zoomed', async 
   }
 })
 
-test('insert a local image with a relative path from the bottom menu', async (t) => {
+test('insert a local image into assets beside its note with a relative Markdown link', async (t) => {
   const { page, by, raw, create, save } = await setup(t)
   await create('插图')
   await by('插入').click()
@@ -367,9 +415,123 @@ test('insert a local image with a relative path from the bottom menu', async (t)
   })
   await page.locator('.ProseMirror img[src^="data:image"]').waitFor()
   await save()
-  assert.match(await raw('旅行手记/插图.md'), /\(旅途%20%282%29.jpg\)/)
+  assert.match(await raw('旅行手记/插图.md'), /\(assets\/旅途%20%282%29.jpg\)/)
+  await page.getByTitle('旅行手记/assets', { exact: true }).click()
+  await page.getByTitle('旅行手记/assets/旅途 (2).jpg').waitFor()
+  assert.equal(await page.getByTitle('旅行手记/旅途 (2).jpg').count(), 0)
   await page.reload()
   await page.locator('.ProseMirror img[src^="data:image"]').waitFor()
+})
+
+async function attachmentSettings(page) {
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const form = page.getByRole('form', { name: '附件存放位置' })
+  await form.waitFor()
+  return {
+    choice: form.locator('select'),
+    name: form.locator('input'),
+    preview: form.locator('.attachment-preview'),
+    save: async () => {
+      await form.locator('.primary').click()
+      await form.locator('[role=status]', { hasText: '已保存' }).waitFor()
+      await page.locator('.settings-back').click()
+      await form.waitFor({ state: 'detached' })
+    },
+  }
+}
+
+async function transferImage(page, event, name = '图片.jpg') {
+  await page.locator('.ProseMirror').evaluate(
+    async (editor, { event, name }) => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('我的笔记')
+      const source = await (await root.getDirectoryHandle('旅行手记')).getFileHandle('京都秋色.jpg')
+      const file = new File([await source.getFile()], name, { type: 'image/jpeg' })
+      const data = new DataTransfer()
+      data.items.add(file)
+      editor.focus()
+      const options = { bubbles: true, cancelable: true }
+      editor.dispatchEvent(
+        event === 'paste'
+          ? new ClipboardEvent('paste', { ...options, clipboardData: data })
+          : new DragEvent('drop', { ...options, dataTransfer: data, clientX: 400, clientY: 130 }),
+      )
+    },
+    { event, name },
+  )
+}
+
+test('pasted and dropped images follow live workspace settings with unique names and relative links', async (t) => {
+  const { page, create, raw, save, by } = await setup(t)
+  const file = '旅行手记/图片测试.md'
+  await create('图片测试')
+  const images = page.locator('.ProseMirror img[src^="data:image"]')
+  const first = await attachmentSettings(page)
+  assert.equal(await first.choice.inputValue(), 'nested')
+  assert.equal(await first.name.inputValue(), 'assets')
+  assert.equal(await first.preview.textContent(), '我的笔记/旅行手记/assets/')
+  await first.choice.selectOption('shared')
+  await first.name.fill('资料\\图片 #1')
+  assert.equal(await first.preview.textContent(), '我的笔记/资料/图片 #1/')
+  await first.save()
+  await transferImage(page, 'paste')
+  await images.first().waitFor()
+  await transferImage(page, 'drop')
+  await images.nth(1).waitFor()
+  await save()
+  const original = await raw(file)
+  assert.ok(original.includes('(../资料/图片%20%231/图片.jpg)'), original)
+  assert.ok(original.includes('(../资料/图片%20%231/图片-1.jpg)'), original)
+  await page.reload()
+  await images.nth(1).waitFor()
+  const second = await attachmentSettings(page)
+  assert.equal(await second.choice.inputValue(), 'shared')
+  assert.equal(await second.name.inputValue(), '资料/图片 #1')
+  await second.choice.selectOption('same')
+  await second.save()
+  await transferImage(page, 'paste', '同目录.jpg')
+  await images.nth(2).waitFor()
+  const third = await attachmentSettings(page)
+  await third.choice.selectOption('root')
+  await third.save()
+  await transferImage(page, 'paste', '根目录.jpg')
+  await images.nth(3).waitFor()
+  const last = await attachmentSettings(page)
+  await by('恢复默认').click()
+  await last.save()
+  await transferImage(page, 'paste')
+  await images.nth(4).waitFor()
+  await save()
+  const note = await raw(file)
+  for (const link of [
+    '(../资料/图片%20%231/图片.jpg)',
+    '(同目录.jpg)',
+    '(../根目录.jpg)',
+    '(assets/图片.jpg)',
+  ])
+    assert.ok(note.includes(link), note)
+  await by('阅读预览').click()
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll('.preview img')]
+    return images.length === 5 && images.every((img) => img.naturalWidth > 0)
+  })
+})
+
+test('invalid or occupied attachment paths cannot overwrite files or fall back to the note folder', async (t) => {
+  const { page, create, raw } = await setup(t)
+  const original = await raw(travel)
+  await create('失败测试')
+  const { name, save } = await attachmentSettings(page)
+  for (const input of ['', '../外部', '/tmp/图片', 'D:\\images', 'a/../b', '//share/files']) {
+    await name.fill(input)
+    assert.ok(await page.locator('.attachment-settings .primary').isDisabled())
+  }
+  await name.fill('京都散步计划.md')
+  await save()
+  await transferImage(page, 'paste')
+  await page.locator('.toast', { hasText: '不是文件夹' }).waitFor()
+  assert.equal(await raw(travel), original)
+  assert.equal(await raw('旅行手记/失败测试.md'), '')
+  assert.equal(await page.locator('.ProseMirror img').count(), 0)
 })
 
 async function checkMenu(page) {
@@ -397,12 +559,14 @@ async function checkMenu(page) {
 test('only the workspace menu opens a folder, with the shortcut still available when collapsed', async (t) => {
   const { page, by } = await setup(t)
   const open = page.getByRole('button', { name: /^打开文件夹/ })
-  for (const button of [by('设置'), by('更多操作')]) {
-    await button.click()
-    await checkMenu(page)
-    assert.equal(await open.count(), 0)
-    await page.keyboard.press('Escape')
-  }
+  await by('设置').click()
+  await page.getByRole('main', { name: '设置' }).waitFor()
+  assert.equal(await open.count(), 0)
+  await page.keyboard.press('Escape')
+  await by('更多操作').click()
+  await checkMenu(page)
+  assert.equal(await open.count(), 0)
+  await page.keyboard.press('Escape')
   await page.locator('.vault-btn').click()
   assert.equal(await open.count(), 1)
   await page.keyboard.press('Escape')
@@ -413,6 +577,60 @@ test('only the workspace menu opens a folder, with the shortcut still available 
   await by('收起侧边栏').click()
   await page.keyboard.press(apple ? 'Meta+o' : 'Control+o')
   await by('切换测试').waitFor()
+})
+
+test('settings is a page and returns to the same editor, caret, undo stack and scroll position', async (t) => {
+  const { page, by, editor, source, create, raw } = await setup(t)
+  await create('设置测试')
+  await raw('旅行手记/设置测试.md', '甲乙')
+  await page.reload()
+  await editor.locator('p').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('ArrowLeft')
+  await by('设置').click()
+  await page.getByRole('heading', { name: '设置', exact: true }).waitFor()
+  assert.equal(await page.locator('dialog, .menu, .formats').count(), 0)
+  assert.equal(await page.getByRole('main').count(), 1)
+  assert.ok(await editor.isHidden())
+  assert.ok(await page.locator('.sidebar').isHidden())
+  assert.equal(await page.locator('.resize').count(), 0)
+  await page.getByLabel('附件文件夹').fill('未保存的目录')
+  await page.keyboard.press('Escape')
+  await page.keyboard.insertText('丙')
+  assert.equal(await editor.textContent(), '甲丙乙')
+  await by('设置').click()
+  assert.equal(await page.getByLabel('附件文件夹').inputValue(), 'assets')
+  await by('返回笔记').click()
+  await page.keyboard.press(apple ? 'Meta+z' : 'Control+z')
+  assert.equal(await editor.textContent(), '甲乙')
+  await page.keyboard.press(selectAll)
+  await page.locator('.formats').waitFor()
+  await by('设置').click()
+  assert.equal(await page.locator('.formats').count(), 0)
+  await by('返回笔记').click()
+  assert.equal(await page.evaluate(() => getSelection().toString()), '甲乙')
+  await by('Markdown 源码').click()
+  await source.click()
+  await page.keyboard.press(selectAll)
+  await page.keyboard.insertText('源码编辑')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press(apple ? 'Meta+,' : 'Control+,')
+  await page.locator('.settings-page').waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.insertText('测')
+  assert.equal(await source.textContent(), '源码编测辑')
+  await page.keyboard.press(selectAll)
+  await page.keyboard.insertText('正文\n\n'.repeat(100))
+  await by('阅读预览').click()
+  const area = page.locator('.area.preview')
+  await area.evaluate((el) => (el.scrollTop = 560))
+  await by('设置').click()
+  await by('返回笔记').click()
+  assert.equal(await area.evaluate((el) => el.scrollTop), 560)
+  await by('设置').click()
+  await page.keyboard.press(apple ? 'Meta+p' : 'Control+p')
+  await page.locator('.search input:focus').waitFor()
+  assert.equal(await page.locator('.settings-page').count(), 0)
 })
 
 test('folder settings fit beside an empty directory at the minimum sidebar width', async (t) => {
@@ -432,12 +650,15 @@ test('folder settings fit beside an empty directory at the minimum sidebar width
   await page.mouse.up()
   assert.equal((await page.locator('.sidebar').boundingBox()).width, 205)
   await by('设置').click()
-  await checkMenu(page)
-  await by('显示隐藏文件').click()
-  await by('设置').click()
-  await checkMenu(page)
+  const hidden = page.getByRole('switch', { name: '显示隐藏文件' })
+  await hidden.click()
+  assert.equal(await hidden.getAttribute('aria-checked'), 'true')
+  await by('返回').click()
+  await page.locator('.blank h2').waitFor()
   await by('刷新目录').click()
-  await page.locator('.side-bottom .menu').waitFor({ state: 'detached' })
+  assert.ok(await page.locator('.tree-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await by('设置').click()
+  assert.equal(await hidden.getAttribute('aria-checked'), 'true')
 })
 
 test('the sidebar, file, document and table menus fit in a small window', async (t) => {
@@ -586,12 +807,31 @@ async function desktop(t, automatic = false) {
   await page.locator('.ProseMirror h1').waitFor()
   const menu = () => page.locator('.vault-btn').click()
   const updates = async () => {
-    await page.getByRole('button', { name: '设置' }).click()
-    await page.locator('.side-bottom .menu button', { hasText: '软件更新' }).click()
-    await page.locator('dialog .updates').waitFor()
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.locator('.settings-page .updates').waitFor()
   }
   return { page, menu, updates }
 }
+
+test('the settings page scrolls within a small desktop window and keeps the back button in view', async (t) => {
+  const { page, updates } = await desktop(t)
+  await updates()
+  const form = page.locator('.settings-page')
+  assert.equal(await page.locator('dialog[open], .menu').count(), 0)
+  const area = form.locator('.settings-scroll')
+  await page.getByLabel('附件文件夹').fill('自定义目录/'.repeat(28) + '图片')
+  assert.ok(
+    await area.evaluate((el) => el.scrollWidth === el.clientWidth && el.scrollHeight > el.clientHeight),
+  )
+  await form.locator('.update-actions button').scrollIntoViewIfNeeded()
+  await page.getByRole('button', { name: '返回笔记' }).click()
+  await page.locator('.ProseMirror').waitFor()
+  await page.getByRole('button', { name: '收起侧边栏' }).click()
+  await page.evaluate(() => window.znoteCommand(','))
+  await form.getByRole('button', { name: '返回笔记' }).click()
+  await page.locator('.ProseMirror').waitFor()
+  assert.ok(await page.locator('.sidebar').isHidden())
+})
 
 test('file order covers all six choices, child folders, saves and workspace persistence', async (t) => {
   const { page, menu } = await desktop(t)
@@ -610,7 +850,6 @@ test('file order covers all six choices, child folders, saves and workspace pers
     }
   })
   const by = (name) => page.getByRole('button', { name, exact: true })
-  await by('设置').click()
   await by('刷新目录').click()
   await page.locator('.root-files .file[title="资料"]').click()
   const check = async (expected, child) => {
@@ -791,6 +1030,32 @@ test('renaming the sample space preserves the real sample folder and note', asyn
   assert.equal(await raw(travel), original)
 })
 
+test('attachment settings are per workspace and survive a switch with the same directory name', async (t) => {
+  const { page, menu } = await desktop(t)
+  const first = await attachmentSettings(page)
+  await first.choice.selectOption('shared')
+  await first.name.fill('资料/图片')
+  await first.save()
+  await menu()
+  await page.getByTitle('/实验/research').click()
+  await page.locator('.blank h2').waitFor()
+  const second = await attachmentSettings(page)
+  assert.equal(await second.choice.inputValue(), 'nested')
+  assert.equal(await second.name.inputValue(), 'assets')
+  await second.choice.selectOption('root')
+  await second.save()
+  await menu()
+  await page.getByTitle('/论文/research').click()
+  await page.locator('.paper h1').waitFor()
+  const again = await attachmentSettings(page)
+  assert.equal(await again.choice.inputValue(), 'shared')
+  assert.equal(await again.name.inputValue(), '资料/图片')
+  const state = await page.evaluate(() => JSON.parse(sessionStorage.states)['/论文/research'])
+  assert.deepEqual(state.stars, ['笔记.md'])
+  assert.equal(state.last, '笔记.md')
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'create').length), 0)
+})
+
 test('a workspace switch waits for pending favorite changes', async (t) => {
   const { page, menu } = await desktop(t)
   await page.evaluate(async () => {
@@ -921,8 +1186,13 @@ test('automatic download can be cancelled and a stale reply cannot start an upda
   await toggle.click()
   await page.locator('.update-status.ready').waitFor()
   await notice.waitFor()
-  await page.getByText('稍后', { exact: true }).click()
+  await page.getByRole('button', { name: '返回笔记' }).click()
   await page.getByRole('button', { name: '新版已就绪' }).click()
+  assert.ok(
+    await page
+      .locator('.update-status.ready')
+      .evaluate((el) => el.getBoundingClientRect().bottom < innerHeight),
+  )
   await toggle.click()
   await page.locator('.auto-update[aria-checked=false]').waitFor()
   assert.equal(await page.locator('.update-ready').count(), 0)

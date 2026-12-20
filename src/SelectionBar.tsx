@@ -16,6 +16,7 @@ export function SelectionBar({
   reset: () => void
 }) {
   const bar = useRef<HTMLDivElement>(null)
+  const pressed = useRef<HTMLButtonElement | null>(null)
   const onHide = useRef(reset)
   onHide.current = reset
   useLayoutEffect(() => {
@@ -136,6 +137,26 @@ export function SelectionBar({
       role="toolbar"
       ref={bar}
       aria-label="文本格式"
+      onPointerDown={(event) => {
+        pressed.current = null
+        const target = event.target as Element
+        if (event.button !== 0 || event.ctrlKey || event.pointerType === 'touch' || target.closest('dialog'))
+          return
+        const button = target.closest('button')
+        if (!button || button.disabled) return
+        // Apply before the selection or toolbar can move between press and release.
+        event.preventDefault()
+        pressed.current = button
+        button.click()
+      }}
+      onClickCapture={(event) => {
+        // Keyboard and programmatic clicks have detail 0. Only consume the matching mouse release.
+        if (event.detail > 0 && pressed.current?.contains(event.target as Node)) {
+          pressed.current = null
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
       onMouseDown={(e) => {
         if (!(e.target as Element).closest('dialog')) e.preventDefault()
       }}

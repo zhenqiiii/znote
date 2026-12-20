@@ -113,7 +113,7 @@ export function Toolbar({ editor: e }: { editor: Editor }) {
   }, [e])
   const heading = e.getAttributes('heading').level
   const sizeName = heading ? '标题 ' + heading : e.isActive('codeBlock') ? '代码块' : '正文'
-  const run = () => e.chain().focus()
+  const run = () => e.chain().focus(null, { scrollIntoView: false })
   return (
     <SelectionBar editor={e} reset={close}>
       <div className="cluster pop">

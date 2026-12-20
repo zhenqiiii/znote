@@ -52,6 +52,7 @@ import WebKit
         }
         let app = section("Znote")
         app.addItem(withTitle: "关于 Znote", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "设置…", action: #selector(command(_:)), keyEquivalent: ",").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Znote", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Znote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

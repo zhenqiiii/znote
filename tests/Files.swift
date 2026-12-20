@@ -59,6 +59,7 @@ import Foundation
         assert(first.stars == record.stars && first.last == record.last && second.stars == [] && second.last == "")
         try old.update { $0.automaticUpdates = true; $0.zoom = 90 }
         try old.saveState(WorkspaceState(path: a, sort: "modified-desc"))
+        try old.saveState(WorkspaceState(path: a, attachments: AttachmentLocation(anchor: "workspace", path: "资料/图片")))
         try old.saveState(WorkspaceState(path: a, stars: []))
         _ = try old.forget(b)
         let fresh = AppData(directory: old.directory)
@@ -72,6 +73,8 @@ import Foundation
         assert(cleared.workspaceNames == [:] && cleared.lastFolder == a)
         assert(newState.stars == [] && newState.last == record.last && newList == [a])
         assert(newState.sort == "modified-desc" && second.sort == nil)
+        assert(newState.attachments?.anchor == "workspace" && newState.attachments?.path == "资料/图片")
+        assert(second.attachments == nil)
         assert(!defaults.bool(forKey: "automaticUpdates") && defaults.stringArray(forKey: "workspaces") == [a,b])
         let damaged = old.directory.appendingPathComponent("settings.json")
         try Data("{".utf8).write(to: damaged)

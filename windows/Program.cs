@@ -335,6 +335,30 @@ internal sealed class MainWindow : Form
         throw new IOException("重命名笔记空间失败，或原目录绑定发生变化。");
     }
 
+    private async Task TestImage(CoreWebView2 core)
+    {
+        await core.ExecuteScriptAsync("""
+            (() => {
+                const photo = document.querySelector('.ProseMirror img[src^="data:image"]');
+                const bytes = Uint8Array.from(atob(photo.src.split(',')[1]), c => c.charCodeAt(0));
+                const data = new DataTransfer();
+                data.items.add(new File([bytes], '插图.jpg', { type: 'image/jpeg' }));
+                const input = document.querySelector('input[type=file]');
+                input.files = data.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            })()
+            """);
+        for (var retry = 0; retry < 80; retry++)
+        {
+            await Task.Delay(100);
+            var loaded = await core.ExecuteScriptAsync("""
+                document.querySelector('.ProseMirror img[alt="插图.jpg"]')?.naturalWidth > 0
+                """);
+            if (loaded == "true" && File.Exists(Path.Combine(SamplePath, "旅行手记", "assets", "插图.jpg"))) return;
+        }
+        throw new IOException("未能在笔记旁的 assets 文件夹保存并显示图片。");
+    }
+
     // Run the published executable on a Windows runner with an isolated data directory.
     private async Task SelfTest(CoreWebView2 core)
     {
@@ -373,30 +397,33 @@ internal sealed class MainWindow : Form
                 """);
             var settings = await core.ExecuteScriptAsync("""
                 (() => {
-                    const menu = document.querySelector('.side-bottom .menu');
-                    if (!menu) return false;
-                    const rect = menu.getBoundingClientRect();
-                    const visible = rect.left >= 0 && rect.right <= innerWidth
+                    const page = document.querySelector('.settings-page');
+                    const content = page?.querySelector('.settings-scroll');
+                    if (!content || document.querySelector('dialog[open], .resize')
+                        || document.querySelector('.sidebar')?.getClientRects().length
+                        || page.querySelector('#attachment-path')?.value !== 'assets'
+                        || document.querySelector('.work')?.getClientRects().length) return false;
+                    const rect = page.getBoundingClientRect();
+                    return rect.left >= 0 && rect.right <= innerWidth
                         && rect.top >= 0 && rect.bottom <= innerHeight
-                        && menu.scrollWidth <= menu.clientWidth
-                        && Array.from(menu.querySelectorAll('button')).every(button => {
+                        && content.scrollWidth <= content.clientWidth
+                        && Array.from(page.querySelectorAll('button, select, input')).every(button => {
+                            button.scrollIntoView({block: 'nearest'});
                             const {x, y, width, height} = button.getBoundingClientRect();
                             return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
                         });
-                    menu.querySelector('button:last-child')?.click();
-                    return visible;
                 })()
                 """);
-            if (settings != "true") throw new IOException("设置菜单超出窗口或选项被遮挡。");
+            if (settings != "true") throw new IOException("设置页面超出窗口或选项被遮挡。");
             var version = await core.ExecuteScriptAsync("""
                 (() => {
-                    const info = document.querySelector('dialog .version small')?.textContent;
-                    const off = document.querySelector('dialog .auto-update')?.ariaChecked === 'false';
-                    document.querySelector('dialog header button')?.click();
+                    const info = document.querySelector('.updates header small')?.textContent;
+                    const off = document.querySelector('.updates .auto-update')?.ariaChecked === 'false';
+                    document.querySelector('.settings-back')?.click();
                     return off ? info?.split('v').pop() : null;
                 })()
                 """);
-            if (version != JsonSerializer.Serialize(updates.Current)) throw new IOException("软件更新窗口或版本号异常。");
+            if (version != JsonSerializer.Serialize(updates.Current)) throw new IOException("软件更新设置或版本号异常。");
             await TestWorkspaceName(core);
             updates.TestReplacement();
             var changed = await core.ExecuteScriptAsync("""
@@ -410,6 +437,7 @@ internal sealed class MainWindow : Form
                 """);
             if (changed != "true") throw new IOException("编辑器未接受输入。");
             await Task.Delay(100);
+            await TestImage(core);
             Close();
             return;
         }
@@ -422,7 +450,8 @@ internal sealed class MainWindow : Form
         if (testing)
         {
             var note = Path.Combine(SamplePath, "旅行手记", "京都散步计划.md");
-            if (File.Exists(note) && File.ReadAllText(note).Contains("京都散步计划 ZnoteCI")
+            var content = File.Exists(note) ? File.ReadAllText(note) : "";
+            if (content.Contains("京都散步计划 ZnoteCI") && content.Contains("(assets/插图.jpg)")
                 && config.Preferences.Zoom == 130 && config.State(SamplePath).Sort == "created-desc") ExitCode = 0;
         }
         base.OnFormClosed(e);

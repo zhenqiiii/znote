@@ -22,7 +22,9 @@ internal sealed record Settings(int? StorageVersion = null, string? LastFolder =
     };
 }
 
-internal sealed record WorkspaceState(string Path, string[]? Stars = null, string? Last = null, string? Sort = null);
+internal sealed record AttachmentLocation(string Anchor, string Path);
+internal sealed record WorkspaceState(string Path, string[]? Stars = null, string? Last = null, string? Sort = null,
+    AttachmentLocation? Attachments = null);
 
 internal sealed class AppData(string directory)
 {
@@ -124,7 +126,8 @@ internal sealed class AppData(string directory)
         {
             Stars = patch.Stars ?? current.Stars,
             Last = patch.Last ?? current.Last,
-            Sort = patch.Sort ?? current.Sort
+            Sort = patch.Sort ?? current.Sort,
+            Attachments = patch.Attachments ?? current.Attachments
         });
     }
 

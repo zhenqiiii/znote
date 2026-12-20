@@ -33,7 +33,7 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 | --- | --- |
 | `settings.json` | 配置格式版本、空间显示名、上次打开的空间、自动更新开关和检查时间、侧栏宽度、缩放、隐藏文件选项。Mac 还会保存窗口位置。 |
 | `workspaces.json` | 用户添加的目录绝对路径，按添加顺序排列。示例笔记有独立入口。 |
-| `workspaces/<标识>.json` | 单个空间的路径、文件排序、收藏和上次打开的文件。标识由空间路径的 UTF-8 字节计算 SHA-256 得到，同名目录各自独立。 |
+| `workspaces/<标识>.json` | 单个空间的路径、附件位置、文件排序、收藏和上次打开的文件。标识由空间路径的 UTF-8 字节计算 SHA-256 得到，同名目录各自独立。 |
 
 `settings.json` 中的 `workspaceNames` 按目录绝对路径记录自定义显示名。没有对应记录时，界面使用文件夹原名。切换空间和读写文件始终使用原路径。
 
@@ -49,7 +49,7 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 
 ## 发布同一版本的两个桌面程序
 
-[GitHub Actions 发布流程](../.github/workflows/release.yml) 分别在 macOS 和 Windows 上构建和测试。Windows 还会运行 EXE 的临时副本，检查更新界面、替换正在运行的程序、编辑示例笔记，并在退出后核对保存结果和程序校验值。
+[GitHub Actions 发布流程](../.github/workflows/release.yml) 分别在 macOS 和 Windows 上构建和测试。Windows 还会运行 EXE 的临时副本，检查独立设置页和软件更新、替换正在运行的程序、编辑示例笔记并插入图片。退出后再核对保存结果和程序校验值。
 
 1. 更新 `package.json` 和 `package-lock.json` 中的版本号。
 2. 在[发布说明](../RELEASE.md)的第一行用 `# ` 加中文标题概括本次更新，其余内容作为发布正文。发布流程自动在标题前加上 Znote 和版本号。

@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, CheckCircle2, Download, LoaderCircle, RefreshCw, ShieldAlert } from 'lucide-react'
+import {
+  ArrowUpCircle,
+  ArrowUpRight,
+  CheckCircle2,
+  Download,
+  LoaderCircle,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react'
 import { native } from './platform'
 import { preference, setPreferences } from './preferences'
 import { errorText } from './files'
-import { Brand, Modal } from './ui'
 
 type Settings = { automatic: boolean; version: string }
 type Phase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'
@@ -13,7 +20,6 @@ const day = 24 * 60 * 60 * 1000
 
 export function useUpdates() {
   const [settings, setSettings] = useState<Settings>()
-  const [open, show] = useState(false)
   const [changing, setChanging] = useState(false)
   const [status, setStatus] = useState<Status>({ phase: 'idle' })
   const [checked, setChecked] = useState(() => preference('checkedUpdates', 0))
@@ -101,12 +107,10 @@ export function useUpdates() {
   }
 
   async function install() {
-    show(false)
     try {
       await native!.postMessage({ action: 'installUpdate' })
     } catch (e) {
       setStatus({ phase: 'error', error: errorText(e) })
-      show(true)
     }
   }
 
@@ -120,83 +124,89 @@ export function useUpdates() {
     error: error || '检查更新失败。',
   }[phase]
 
-  const dialog = open && settings && (
-    <Modal title="软件更新" close={() => show(false)}>
-      <div className="updates">
-        <div className="version">
-          <Brand />
-          <div>
-            <strong>Znote</strong>
-            <small>当前版本 v{settings.version}</small>
-          </div>
-          <button onClick={() => void native?.postMessage({ action: 'link', url: releases })}>
-            发布说明 <ArrowUpRight size={14} />
-          </button>
-        </div>
+  const section = native && (
+    <section className="updates" aria-labelledby="updates-heading">
+      <header>
+        <h2 id="updates-heading">
+          <ArrowUpCircle />
+          软件更新
+        </h2>
+        {settings && <small>当前版本 v{settings.version}</small>}
         <button
-          className="auto-update"
-          role="switch"
-          aria-label="自动更新"
-          aria-checked={enabled}
-          onClick={toggle}
-          disabled={changing}
+          className="settings-link"
+          onClick={() => void native?.postMessage({ action: 'link', url: releases })}
         >
-          自动更新
-          <span />
+          发布说明 <ArrowUpRight size={14} />
         </button>
-        <p>
-          {enabled
-            ? '每天检查更新，有新版就下载。退出时先保存笔记，再安装。'
-            : '点击「检查更新」后，可手动下载和安装新版。'}
-        </p>
-        <div className={'update-status ' + phase} role="status">
-          {pending ? (
-            <LoaderCircle className="spin" />
-          ) : phase === 'error' ? (
-            <ShieldAlert />
-          ) : phase === 'ready' || phase === 'current' ? (
-            <CheckCircle2 />
+      </header>
+      {settings ? (
+        <>
+          <button
+            className="settings-switch auto-update"
+            role="switch"
+            aria-label="自动更新"
+            aria-checked={enabled}
+            onClick={toggle}
+            disabled={changing}
+          >
+            自动更新
+            <span />
+          </button>
+          <p>
+            {enabled
+              ? '每天检查更新，有新版就下载。退出时先保存笔记，再安装。'
+              : '点击「检查更新」后，可手动下载和安装新版。'}
+          </p>
+          <div className="update-actions">
+            <div className={'update-status ' + phase} role="status">
+              {pending ? (
+                <LoaderCircle className="spin" />
+              ) : phase === 'error' ? (
+                <ShieldAlert />
+              ) : phase === 'ready' || phase === 'current' ? (
+                <CheckCircle2 />
+              ) : (
+                <RefreshCw />
+              )}
+              <span>{message}</span>
+            </div>
+            {phase === 'ready' ? (
+              <button className="primary" onClick={install}>
+                重启并更新
+              </button>
+            ) : phase === 'available' && latest ? (
+              <button className="primary" onClick={() => download(latest)}>
+                <Download size={15} />
+                下载更新
+              </button>
+            ) : (
+              <button disabled={pending || changing} onClick={() => check(enabled)}>
+                检查更新
+              </button>
+            )}
+          </div>
+          {enabled && (pending || phase === 'ready') ? (
+            <p>关闭自动更新会取消本次更新。</p>
+          ) : phase === 'ready' ? (
+            <p>点击「重启并更新」安装，直接退出将取消更新。</p>
           ) : (
-            <RefreshCw />
+            checked > 0 &&
+            phase !== 'available' &&
+            !pending && (
+              <small className="check-time">
+                上次确认无更新
+                <time>
+                  {new Date(checked).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}
+                </time>
+              </small>
+            )
           )}
-          <span>{message}</span>
-        </div>
-        {enabled && (pending || phase === 'ready') ? (
-          <p>关闭自动更新会取消本次更新。</p>
-        ) : phase === 'ready' ? (
-          <p>点击「重启并更新」安装，直接退出将取消更新。</p>
-        ) : (
-          checked > 0 &&
-          phase !== 'available' &&
-          !pending && (
-            <small className="check-time">
-              上次确认无更新
-              <time>
-                {new Date(checked).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}
-              </time>
-            </small>
-          )
-        )}
-      </div>
-      <footer>
-        <button onClick={() => show(false)}>{phase === 'ready' ? '稍后' : '关闭'}</button>
-        {phase === 'ready' ? (
-          <button className="primary" onClick={install}>
-            重启并更新
-          </button>
-        ) : phase === 'available' && latest ? (
-          <button className="primary" onClick={() => download(latest)}>
-            <Download size={15} />
-            下载更新
-          </button>
-        ) : (
-          <button className="primary" disabled={pending || changing} onClick={() => check(enabled)}>
-            检查更新
-          </button>
-        )}
-      </footer>
-    </Modal>
+        </>
+      ) : (
+        <p role="status">{error || '正在读取更新设置…'}</p>
+      )}
+    </section>
   )
 
-  return { dialog, open: settings ? () => show(true) : undefined, ready: phase === 'ready', pending }
+  return { section, ready: phase === 'ready' }
 }

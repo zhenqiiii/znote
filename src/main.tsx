@@ -29,6 +29,8 @@ import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
 import { useUpdates } from './Updates'
 import { useWorkspaceNames } from './Workspaces'
+import { defaultLocation } from './attachments'
+import { SettingsPage, type SettingsSection } from './Settings'
 import { isZoomKey, useZoom } from './Zoom'
 import {
   flushPreferences,
@@ -49,6 +51,9 @@ function App() {
   const [folder, setFolder] = useState<Folder>()
   const names = useWorkspaceNames()
   const rootName = folder ? names.label(folder) : ''
+  const [attachments, setAttachments] = useState(defaultLocation)
+  const [settings, setSettings] = useState<SettingsSection>()
+  const resumeEditing = useRef(false)
   const [doc, setDoc] = useState<LocalDoc>()
   const [, redraw] = useReducer((v) => v + 1, 0)
   const [history, nav] = useState(initial)
@@ -94,6 +99,14 @@ function App() {
   }
   const star = (p: string) =>
     changeStars(stars.includes(p) ? stars.filter((item) => item !== p) : [...stars, p])
+
+  function openSettings(section: SettingsSection) {
+    if (!folder) return
+    if (!settings) resumeEditing.current = !!document.activeElement?.closest('.area')
+    setMore(false)
+    setSettings(section)
+  }
+  const back = () => setSettings(undefined)
 
   async function load(root: Folder, p: string) {
     const data = await root.read(p)
@@ -146,6 +159,7 @@ function App() {
       nav(initial)
       collapse(false)
       const state = workspaceState(root)
+      setAttachments(state.attachments ?? defaultLocation)
       setStars(state.stars ?? (root.sample ? ['工作记录/每周计划.md', '读书笔记/阅读清单.md'] : []))
       const last = state.last ?? (root.sample ? example : '')
       if (last) {
@@ -233,9 +247,9 @@ function App() {
     if (doc && doc.data.kind === 'text' && (await doc.flush())) notify('已保存到本地')
   }
   useEffect(() => {
-    const title = activeName || rootName
+    const title = settings ? '设置' : activeName || rootName
     document.title = title ? title + ' · Znote' : 'Znote'
-  }, [activeName, rootName])
+  }, [settings, activeName, rootName])
   useEffect(() => {
     const warn = () => notify('无法保存应用设置，请检查数据目录是否可写。')
     window.addEventListener('znote:settingsError', warn)
@@ -245,6 +259,14 @@ function App() {
   useEffect(() => {
     const command = (key: string) => {
       if (modal || lock.current || document.querySelector('dialog[open]')) return
+      if (key === ',') return openSettings('files')
+      if (settings) {
+        if (key === 's')
+          return document.querySelector<HTMLFormElement>('.attachment-settings')?.requestSubmit()
+        if (key === '[' || key === 'Escape') return back()
+        if (!['n', 'p', 'o'].includes(key)) return
+        back()
+      }
       if (isZoomKey(key) && doc && doc.data.kind !== 'other') zoom.change(key)
       if (key === 'o') void activate('pick')
       if (key === 'n' && folder) ask('file')
@@ -261,10 +283,15 @@ function App() {
         void navigate(history.paths[history.index + 1], history.index + 1)
     }
     const handleShortcut = (e: KeyboardEvent) => {
+      if (settings && e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault()
+        command(e.key)
+        return
+      }
       if ((!e.metaKey && !e.ctrlKey) || e.isComposing || e.altKey) return
       // Handle zoom before the editor can interpret the key as a formatting command.
       if (isZoomKey(e.key)) e.stopPropagation()
-      else if (e.shiftKey || !['n', 'p', 's', 'o', '[', ']'].includes(e.key)) return
+      else if (e.shiftKey || !['n', 'p', 's', 'o', '[', ']', ','].includes(e.key)) return
       e.preventDefault()
       command(e.key)
     }
@@ -273,7 +300,10 @@ function App() {
       const area = document.querySelector<HTMLElement>('.work')
       if (area) area.inert = true
       try {
-        if (doc?.dirty && !(await doc.flush())) return false
+        if (doc?.dirty && !(await doc.flush())) {
+          back()
+          return false
+        }
         await flushPreferences()
         return true
       } finally {
@@ -321,7 +351,7 @@ function App() {
     : modal?.type === 'copy'
       ? activeName.replace(/(\.[^.]+)?$/, ' 副本$1')
       : ''
-  const hide = collapsed || !folder
+  const hide = collapsed || !folder || !!settings
   return (
     <div
       className={'app' + (macHost ? ' mac' : '') + (hide ? ' collapsed' : '')}
@@ -344,15 +374,12 @@ function App() {
           pick={(sample) => activate(sample ? 'sample' : 'pick')}
           reopen={(path) => activate('workspace', path)}
           forget={forget}
-          updates={updates}
+          openSettings={() => openSettings('files')}
+          showUpdate={updates.ready ? () => openSettings('updates') : undefined}
           collapse={() => collapse(true)}
           refreshTree={refreshTree}
           star={star}
           stars={stars}
-          toggleHidden={() => {
-            setPreferences({ hidden: !hidden })
-            setHidden(!hidden)
-          }}
           create={(dir, type, path) => ask(type, dir, path)}
           search={search}
         />
@@ -372,7 +399,8 @@ function App() {
           onPointerUp={() => setPreferences({ width })}
         />
       )}
-      <main>
+      {/* Keep the editor mounted so returning from settings preserves history and position. */}
+      <main hidden={!!settings} inert={!!settings}>
         <div className="top" data-drag>
           {hide && folder && <Tool label="展开侧边栏" icon={PanelLeft} onClick={() => collapse(false)} />}
           <Tool
@@ -483,6 +511,8 @@ function App() {
         {doc ? (
           <Pane
             key={doc.id}
+            active={!settings}
+            resumeEditing={resumeEditing.current}
             doc={doc}
             open={navigate}
             notify={notify}
@@ -492,6 +522,7 @@ function App() {
             outline={outline}
             closeOutline={() => showOutline(false)}
             zoom={zoom}
+            attachments={attachments}
           />
         ) : (
           !busy && (
@@ -515,7 +546,25 @@ function App() {
           )
         )}
       </main>
-      {updates.dialog}
+      {settings && folder && (
+        <SettingsPage
+          section={settings}
+          back={back}
+          hidden={hidden}
+          toggleHidden={() => {
+            setPreferences({ hidden: !hidden })
+            setHidden(!hidden)
+          }}
+          workspace={rootName}
+          note={path}
+          attachments={attachments}
+          saveAttachments={async (location) => {
+            await setWorkspaceState(folder, { attachments: location })
+            setAttachments(location)
+          }}
+          updates={updates.section}
+        />
+      )}
       {busy && <div className="busy" />}
       {toast && (
         <div className="toast" role="status">

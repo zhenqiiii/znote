@@ -22,11 +22,17 @@ struct Settings: Codable {
     }
 }
 
+struct AttachmentLocation: Codable {
+    let anchor: String
+    let path: String
+}
+
 struct WorkspaceState: Codable {
     let path: String
     var stars: [String]?
     var last: String?
     var sort: String?
+    var attachments: AttachmentLocation?
 }
 
 // All accesses are serialized by the native host. Old defaults are read only on first use.
@@ -115,6 +121,7 @@ struct AppData {
         if let stars = patch.stars { value.stars = stars }
         if let last = patch.last { value.last = last }
         if let sort = patch.sort { value.sort = sort }
+        if let attachments = patch.attachments { value.attachments = attachments }
         try save(value, to: stateFile(patch.path))
     }
 

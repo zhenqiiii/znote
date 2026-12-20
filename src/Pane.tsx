@@ -2,7 +2,8 @@ import { native, modifier, revealLabel } from './platform'
 import type { Editor } from '@tiptap/core'
 import { useLayoutEffect, useRef, useState, type MouseEvent, type CSSProperties } from 'react'
 import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
-import { asDataURL, base, errorText, ext, isImage, isNote, join, parent, relativePath } from './files'
+import { base, errorText, ext, isNote, relativePath } from './files'
+import { storeImage, type AttachmentLocation } from './attachments'
 import { renderPreview, requiresPreview, richEditor } from './markdown'
 import { sourceEditor } from './source'
 import type { LocalDoc, Mode } from './document'
@@ -11,6 +12,8 @@ import { Tool } from './ui'
 import { ZoomControls, type Zoom } from './Zoom'
 
 type Props = {
+  active: boolean
+  resumeEditing: boolean
   doc: LocalDoc
   open: (path: string) => void
   notify: (text: string) => void
@@ -20,6 +23,7 @@ type Props = {
   outline: boolean
   closeOutline: () => void
   zoom: Zoom
+  attachments: AttachmentLocation
 }
 
 function formatSize(size: number) {
@@ -66,7 +70,20 @@ function count(text: string) {
   ).length
 }
 
-export function Pane({ doc, open, notify, refresh, copy, discard, outline, closeOutline, zoom }: Props) {
+export function Pane({
+  active,
+  resumeEditing,
+  doc,
+  open,
+  notify,
+  refresh,
+  copy,
+  discard,
+  outline,
+  closeOutline,
+  zoom,
+  attachments,
+}: Props) {
   const { path, data } = doc
   const note = data.kind === 'text' && isNote(path)
   const area = useRef<HTMLDivElement>(null)
@@ -75,6 +92,16 @@ export function Pane({ doc, open, notify, refresh, copy, discard, outline, close
   const [mode, setMode] = useState<Mode>(doc.mode)
   const [limited, limit] = useState(doc.mode === 'preview')
   const ed = useRef<Editor | null>(null)
+  const source = useRef<ReturnType<typeof sourceEditor> | null>(null)
+  const wasActive = useRef(active)
+  useLayoutEffect(() => {
+    // The editor knows the saved selection. Focusing its DOM node resets the caret.
+    if (active && !wasActive.current && resumeEditing) {
+      ed.current?.view.focus()
+      source.current?.focus()
+    }
+    wasActive.current = active
+  }, [active, resumeEditing])
   const changeMode = (m: Mode) => {
     if (m !== 'source') {
       try {
@@ -90,31 +117,34 @@ export function Pane({ doc, open, notify, refresh, copy, discard, outline, close
     setMode(m)
   }
 
-  async function upload(file: File) {
-    try {
-      if (!isImage(file.name) || file.size > 24 * 1024 * 1024)
-        throw new Error('请选择 24 MB 以内的 PNG、JPEG、GIF、BMP、WebP 或 AVIF 图片。')
-      const image = (await asDataURL(file)).split(',')[1]
-      const dest = parent(path)
-      const names = await doc.folder.list(dest, true)
-      let name = file.name
-      if (names.some((e) => base(e.path).toLowerCase() === name.toLowerCase())) {
-        name = name.slice(0, name.lastIndexOf('.')) + '-' + Date.now() + '.' + ext(name)
-      }
-      if (!ed.current) return
-      await doc.folder.create(join(dest, name), { image })
-      const src = name.replace(/[()\s#?%<>\\]/g, (char) =>
-        char === '(' ? '%28' : char === ')' ? '%29' : encodeURIComponent(char),
-      )
-      ed.current
-        ?.chain()
-        .focus()
-        .setImage({ src, alt: name.replace(/[\[\]\\]/g, '') })
-        .run()
-      refresh()
-    } catch (e) {
-      notify(errorText(e))
-    }
+  // The editor keeps its paste and drop handlers when attachment settings change.
+  const location = useRef(attachments)
+  const uploads = useRef(Promise.resolve())
+  useLayoutEffect(() => {
+    location.current = attachments
+  }, [attachments])
+
+  function upload(file: File) {
+    const target = ed.current
+    const destination = location.current
+    if (!target) return
+    // Reserve names in insertion order, including rapid clipboard pastes.
+    uploads.current = uploads.current
+      .then(async () => {
+        if (target.isDestroyed) return
+        const image = await storeImage(doc.folder, path, destination, file)
+        if (target.isDestroyed) return
+        // An image inserted into an empty note remains selected.
+        const chain = target.chain().focus()
+        if (target.isActive('image')) {
+          chain.insertContentAt(target.state.selection.to, { type: 'image', attrs: image })
+        } else {
+          chain.setImage(image)
+        }
+        chain.run()
+        refresh()
+      })
+      .catch((e) => notify(errorText(e)))
   }
 
   useLayoutEffect(() => {
@@ -124,8 +154,12 @@ export function Pane({ doc, open, notify, refresh, copy, discard, outline, close
     el.replaceChildren()
     if (mode === 'source') {
       const view = sourceEditor(el, doc)
+      source.current = view
       if (!doc.text) view.focus()
-      return () => view.destroy()
+      return () => {
+        source.current = null
+        view.destroy()
+      }
     }
     try {
       if (mode === 'preview') {
@@ -185,7 +219,7 @@ export function Pane({ doc, open, notify, refresh, copy, discard, outline, close
           </button>
         </div>
       )}
-      {mode === 'rich' && editor && <Toolbar editor={editor} />}
+      {active && mode === 'rich' && editor && <Toolbar editor={editor} />}
       <input
         type="file"
         ref={input}
