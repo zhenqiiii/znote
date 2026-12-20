@@ -7,7 +7,7 @@ namespace Znote;
 
 internal sealed record Request(int Id, string Action, string Path = "", string? Token = null,
     string? Version = null, string? Text = null, string? Image = null, string? Name = null,
-    bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false);
+    bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false, bool? Enabled = null);
 
 internal sealed record Entry(string Path, bool Dir);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);

@@ -27,6 +27,7 @@ import { requiresPreview } from './markdown'
 import { Pane } from './Pane'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
+import { useUpdates } from './Updates'
 import './style.css'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
@@ -49,6 +50,7 @@ function put(key: string, value: unknown) {
 }
 
 function App() {
+  const updates = useUpdates()
   const [folder, setFolder] = useState<Folder>()
   const [doc, setDoc] = useState<LocalDoc>()
   const [, redraw] = useReducer((v) => v + 1, 0)
@@ -132,11 +134,13 @@ function App() {
     }
   }
 
-  async function activate(action: 'pick' | 'sample' | 'start') {
+  async function activate(action: 'pick' | 'sample' | 'start' | 'workspace', savedPath = '') {
     if (!begin()) return
+    const area = document.querySelector<HTMLElement>('.work')
+    if (area) area.inert = true
     try {
       if (doc?.dirty && !(await doc.flush())) return
-      const root = await openFolder(action)
+      const root = action === 'workspace' ? await folder?.reopen?.(savedPath) : await openFolder(action)
       if (!root) return
       setFolder(root)
       setDoc(undefined)
@@ -157,7 +161,18 @@ function App() {
     } catch (e) {
       notify(errorText(e))
     } finally {
+      if (area) area.inert = false
       end()
+    }
+  }
+
+  async function forget(path: string) {
+    if (!folder?.forget) return
+    try {
+      const workspaces = await folder.forget(path)
+      setFolder((current) => (current === folder ? { ...folder, workspaces } : current))
+    } catch (error) {
+      notify(errorText(error))
     }
   }
 
@@ -251,7 +266,16 @@ function App() {
       e.preventDefault()
       command(e.key)
     }
-    const close = () => (doc?.dirty ? doc.flush() : Promise.resolve(true))
+    const close = async () => {
+      if (lock.current) return false
+      const area = document.querySelector<HTMLElement>('.work')
+      if (area) area.inert = true
+      try {
+        return doc?.dirty ? await doc.flush() : true
+      } finally {
+        if (area) area.inert = false
+      }
+    }
     const unload = (e: BeforeUnloadEvent) => {
       if (doc?.dirty) {
         e.preventDefault()
@@ -316,6 +340,9 @@ function App() {
           selectDir={selectDir}
           open={navigate}
           pick={(sample) => activate(sample ? 'sample' : 'pick')}
+          reopen={(path) => activate('workspace', path)}
+          forget={forget}
+          updates={updates}
           collapse={() => collapse(true)}
           refreshTree={refreshTree}
           star={star}
@@ -486,6 +513,7 @@ function App() {
           )
         )}
       </main>
+      {updates.dialog}
       {busy && <div className="busy" />}
       {toast && (
         <div className="toast" role="status">

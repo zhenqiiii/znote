@@ -9,9 +9,9 @@ struct NoteError: LocalizedError {
 
 typealias Payload = [String: Any]
 
-struct Folder {
+struct Folder: Sendable {
     let root: URL
-    private let fm = FileManager.default
+    private var fm: FileManager { .default }
     static let images = ["png":"png", "jpg":"jpeg", "jpeg":"jpeg", "gif":"gif", "webp":"webp", "avif":"avif", "bmp":"bmp"]
     static let textLimit = 4 * 1024 * 1024
     static let imageLimit = 24 * 1024 * 1024

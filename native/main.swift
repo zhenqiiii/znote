@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     private var window: NSWindow!
     private var web: WKWebView!
     private var folder: Folder?
@@ -10,6 +10,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     private var ready = false
     private let disk = DispatchQueue(label: "app.znote.disk", qos: .userInitiated)
     private let defaults = UserDefaults.standard
+    private let workspaces = Workspaces(defaults: .standard)
+    private let updates = MacUpdates()
     private let resources = Bundle.main.resourceURL!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -94,9 +96,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         _ = try opened.list("", hidden: false)
         folder = opened
         token = UUID().uuidString
-        defaults.set(opened.root.path, forKey: "folder")
-        return ["name": opened.root.lastPathComponent, "id": opened.root.path,
-                "token": token, "sample": opened.root.path == (try? sample().resolvingSymlinksInPath().standardizedFileURL.path)]
+        let isSample = opened.root.path == (try? sample().resolvingSymlinksInPath().standardizedFileURL.path)
+        workspaces.remember(opened.root.path, sample: isSample)
+        return ["name": opened.root.lastPathComponent, "id": opened.root.path, "workspaces": workspaces.paths,
+                "token": token, "sample": isSample]
     }
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -108,6 +111,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         }
         do {
             switch action {
+            case "updateInfo":
+                reply(["version": updates.current, "automatic": updates.enabled], nil)
+            case "setUpdates":
+                guard let enabled = req["enabled"] as? Bool else { throw NoteError("请选择更新设置。") }
+                updates.setEnabled(enabled)
+                reply(true, nil)
+            case "checkUpdate", "downloadUpdate":
+                updates.request(action, reply: reply)
+            case "installUpdate":
+                guard updates.ready, !closing else { throw NoteError("更新尚未就绪。") }
+                updates.restart = true
+                reply(true, nil)
+                DispatchQueue.main.async { NSApp.terminate(nil) }
             case "start":
                 ready = true
                 if let path = defaults.string(forKey: "folder"),
@@ -116,6 +132,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
                 } else { reply(try activate(sample()), nil) }
             case "sample":
                 reply(try activate(sample()), nil)
+            case "workspace", "forget":
+                guard req["token"] as? String == token, let path = req["path"] as? String else {
+                    throw NoteError("已切换文件夹，请重新打开菜单。")
+                }
+                if action == "forget" {
+                    reply(workspaces.forget(path), nil)
+                } else {
+                    let target = try workspaces.resolve(path)
+                    do { reply(try activate(target), nil) }
+                    catch { throw NoteError("无法打开这个目录，请检查位置或访问权限。") }
+                }
             case "pick":
                 let picker = NSOpenPanel()
                 picker.canChooseFiles = false
@@ -182,10 +209,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         if !closing {
             closing = true
             web.callAsyncJavaScript("return await window.znoteClose?.() ?? true", arguments: [:], in: nil, in: .page) { result in
-                self.closing = false
                 switch result {
-                case .success(let value): sender.reply(toApplicationShouldTerminate: value as? Bool == true)
+                case .success(let value):
+                    if value as? Bool == true { self.finishUpdate(sender) }
+                    else { self.cancelClosing(sender) }
                 case .failure:
+                    self.updates.restart = false
+                    self.closing = false
                     let alert = NSAlert()
                     alert.messageText = "未能确认更改已保存，仍要退出吗？"
                     alert.addButton(withTitle: "取消")
@@ -196,10 +226,57 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         }
         return .terminateLater
     }
+
+    private func cancelClosing(_ sender: NSApplication) {
+        updates.restart = false
+        closing = false
+        sender.reply(toApplicationShouldTerminate: false)
+    }
+
+    private func finishUpdate(_ sender: NSApplication) {
+        let restart = updates.restart
+        do {
+            guard let swap = try updates.installIfNeeded() else {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            if !restart {
+                swap.finish()
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            let options = NSWorkspace.OpenConfiguration()
+            options.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: swap.target, configuration: options) { app, _ in
+                DispatchQueue.main.async {
+                    if app != nil {
+                        swap.finish()
+                        sender.reply(toApplicationShouldTerminate: true)
+                    } else {
+                        do { try swap.exchange(); swap.finish() }
+                        catch { NSWorkspace.shared.activateFileViewerSelecting([swap.alternate]) }
+                        self.showUpdateError("无法启动新版，请稍后重试。")
+                        self.cancelClosing(sender)
+                    }
+                }
+            }
+        } catch {
+            showUpdateError(error.localizedDescription)
+            if restart { cancelClosing(sender) }
+            else { sender.reply(toApplicationShouldTerminate: true) }
+        }
+    }
+
+    private func showUpdateError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "未能完成更新"
+        alert.informativeText = message
+        alert.runModal()
+    }
 }
 
 let app = NSApplication.shared
-let delegate = App()
+let delegate = MainActor.assumeIsolated { App() }
 app.setActivationPolicy(.regular)
 app.delegate = delegate
 app.run()

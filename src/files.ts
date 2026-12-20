@@ -8,6 +8,9 @@ export type Folder = {
   name: string
   id: string
   sample: boolean
+  workspaces?: string[]
+  reopen?(path: string): Promise<Folder>
+  forget?(path: string): Promise<string[]>
   list(path: string, hidden: boolean): Promise<Entry[]>
   read(path: string): Promise<FileData>
   write(path: string, text: string, version: string): Promise<string>
@@ -15,7 +18,7 @@ export type Folder = {
   rename?(path: string, name: string): Promise<void>
   reveal?(path: string): Promise<void>
 }
-type NativeFolder = { name: string; id: string; sample: boolean; token: string }
+type NativeFolder = { name: string; id: string; sample: boolean; token: string; workspaces: string[] }
 type Directory = FileSystemDirectoryHandle
 declare global {
   interface Window {
@@ -67,22 +70,26 @@ export function asDataURL(blob: Blob) {
   })
 }
 
+function nativeFolder(root: NativeFolder): Folder {
+  const send = <T>(action: string, path: string, args = {}) =>
+    host!.postMessage({ action, path, token: root.token, ...args }) as Promise<T>
+  return {
+    ...root,
+    reopen: async (path) => nativeFolder(await send<NativeFolder>('workspace', path)),
+    forget: (path) => send('forget', path),
+    list: (path, hidden) => send('list', path, { hidden }),
+    read: (path) => send('read', path),
+    write: (path, text, version) => send('write', path, { text, version }),
+    create: (path, data) => send('create', path, data),
+    rename: (path, name) => send('rename', path, { name }),
+    reveal: (path) => send('reveal', path),
+  }
+}
+
 export async function openFolder(action: 'start' | 'pick' | 'sample'): Promise<Folder | null> {
-  const native = host
-  if (native) {
-    const root = (await native.postMessage({ action })) as NativeFolder | null
-    if (!root) return null
-    const send = <T>(action: string, path: string, args = {}) =>
-      native.postMessage({ action, path, token: root.token, ...args }) as Promise<T>
-    return {
-      ...root,
-      list: (path, hidden) => send('list', path, { hidden }),
-      read: (path) => send('read', path),
-      write: (path, text, version) => send('write', path, { text, version }),
-      create: (path, data) => send('create', path, data),
-      rename: (path, name) => send('rename', path, { name }),
-      reveal: (path) => send('reveal', path),
-    }
+  if (host) {
+    const root = (await host.postMessage({ action })) as NativeFolder | null
+    return root ? nativeFolder(root) : null
   }
   if (action === 'pick') {
     if (!window.showDirectoryPicker) throw new Error('在桌面版 Znote 或电脑版 Chrome 中打开本地文件夹。')

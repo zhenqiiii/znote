@@ -1,5 +1,6 @@
 using Znote;
 using System.Text;
+using System.Text.Json;
 
 static void Check(bool pass, string reason)
 {
@@ -10,7 +11,62 @@ static void Reject(Action operation)
 {
     try { operation(); }
     catch (IOException) { return; }
+    catch (InvalidDataException) { return; }
     throw new InvalidOperationException("Expected operation to be rejected.");
+}
+
+static void TestWorkspaces(string data)
+{
+    var spaces = new Workspaces(data);
+    var paths = Enumerable.Range(1, 15).Select(i => Path.Combine(data, "项目" + i, "Notes")).ToArray();
+    foreach (var path in paths) spaces.Remember(path, false);
+    var (id, _) = spaces.Remember(paths[3].ToUpperInvariant(), false);
+    Check(id == paths[3], "Different spelling lost the workspace identity.");
+    var sample = Path.Combine(data, "Example");
+    spaces.Remember(sample, true);
+    var reopened = new Workspaces(data);
+    Check(reopened.Last == sample && reopened.Paths.SequenceEqual(paths), "Workspace list changed.");
+    Check(reopened.Resolve(paths[0]) == paths[0], "First workspace lost.");
+    Reject(() => reopened.Resolve(data));
+    Directory.CreateDirectory(paths[0]);
+    reopened.Forget(paths[0]);
+    Check(Directory.Exists(paths[0]) && spaces.Paths.SequenceEqual(paths.Skip(1)), "Removed folder or lost list.");
+    Reject(() => spaces.Resolve(paths[0]));
+}
+
+static void TestUpdates(string data)
+{
+    const string name = "Znote-v0.10.0-Windows-x64.exe";
+    const string url = "https://github.com/zhenqiiii/znote/releases/download/v0.10.0/" + name;
+    const string hash = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    static WindowsRelease? Parse(string version = "0.9.0", string source = url, string digest = hash,
+        string tag = "v0.10.0", bool preview = false)
+    {
+        var asset = new { name, browser_download_url = source, digest, size = 3, state = "uploaded" };
+        var json = new { tag_name = tag, draft = false, prerelease = preview, assets = new[] { asset } };
+        using var stream = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(json));
+        return WindowsRelease.Parse(stream, version);
+    }
+    var release = Parse()!;
+    Check(release.Version == "0.10.0" && Parse("0.10.0") == null && Parse("1.0.0") == null, "Version order.");
+    Reject(() => Parse(source: url + "?alt=1"));
+    Reject(() => Parse(digest: ""));
+    Reject(() => Parse(preview: true));
+    Reject(() => Parse(tag: "v0.10.0-rc"));
+    release.Verify(new MemoryStream("abc"u8.ToArray()));
+    Reject(() => release.Verify(new MemoryStream("abd"u8.ToArray())));
+    Reject(() => release.Verify(new MemoryStream("a"u8.ToArray())));
+    using var updates = new WindowsUpdates(data, false);
+    Check(updates.Enabled, "Default updates off.");
+    updates.SetEnabled(false);
+    using var restored = new WindowsUpdates(data, false);
+    Check(!restored.Enabled, "Failed to persist switch.");
+    restored.SetEnabled(true);
+    Check(updates.Enabled, "Failed to enable updates.");
+    var target = Path.Combine(data, "test.exe");
+    File.WriteAllText(target, "original");
+    Reject(() => WindowsUpdates.Swap(target, target + ".missing", false));
+    Check(File.ReadAllText(target) == "original", "Incomplete rollback.");
 }
 
 var root = Directory.CreateTempSubdirectory("znote-");
@@ -55,5 +111,8 @@ try
     }
     Check(!root.EnumerateFiles("*.tmp",SearchOption.AllDirectories).Any(), "Temporary file left behind.");
     Console.WriteLine("PASS: Windows file operations, Unicode, CRLF, conflicts, paths, images, hidden items.");
+    TestWorkspaces(root.FullName);
+    TestUpdates(root.FullName);
+    Console.WriteLine("PASS: Windows workspaces, updates, version order, download integrity, rollback.");
 }
 finally { root.Delete(true); }

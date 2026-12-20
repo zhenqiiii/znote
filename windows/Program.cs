@@ -26,6 +26,8 @@ internal sealed class MainWindow : Form
     private readonly WebView2 web = new() { Dock = DockStyle.Fill };
     private readonly SemaphoreSlim disk = new(1, 1);
     private readonly string data;
+    private readonly Workspaces workspaces;
+    private readonly WindowsUpdates updates;
     private readonly bool testing;
     private Folder? current;
     private bool ready, closed;
@@ -37,6 +39,8 @@ internal sealed class MainWindow : Form
         this.testing = testing;
         data = testing ? Directory.CreateTempSubdirectory("znote-check-").FullName
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Znote");
+        workspaces = new Workspaces(data);
+        updates = new WindowsUpdates(data, testing);
         Text = "Znote";
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         MinimumSize = new Size(760, 520);
@@ -133,11 +137,10 @@ internal sealed class MainWindow : Form
 
     private object Activate(string? selected, bool restore)
     {
-        var last = Path.Combine(data, "last-folder.txt");
         Folder? folder = null;
-        if (restore && File.Exists(last))
+        if (restore)
         {
-            try { folder = new Folder(File.ReadAllText(last)); }
+            try { if (workspaces.Last is string last) folder = new Folder(last); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
@@ -147,14 +150,30 @@ internal sealed class MainWindow : Form
             SeedNotes();
             folder = new Folder(SamplePath);
         }
-        File.WriteAllText(last, folder.Root);
+        var sample = string.Equals(folder.Root, SamplePath, StringComparison.OrdinalIgnoreCase);
+        var (id, paths) = workspaces.Remember(folder.Root, sample);
         current = folder;
-        return new { name = new DirectoryInfo(folder.Root).Name, id = folder.Root, token = folder.Token,
-            sample = string.Equals(folder.Root, SamplePath, StringComparison.OrdinalIgnoreCase) };
+        return new { name = new DirectoryInfo(id).Name, id, token = folder.Token,
+            sample, workspaces = paths };
     }
 
     private async Task<object?> Dispatch(Request message)
     {
+        switch (message.Action)
+        {
+            case "updateInfo": return new { version = updates.Current, automatic = updates.Enabled };
+            case "setUpdates" when message.Enabled is bool enabled:
+                updates.SetEnabled(enabled);
+                return true;
+            case "checkUpdate":
+            case "downloadUpdate":
+                return await updates.Request(message.Action);
+            case "installUpdate":
+                if (!updates.Ready || pendingClose != null) throw new IOException("更新尚未就绪。");
+                updates.Restart = true;
+                BeginInvoke(Close);
+                return true;
+        }
         string? selected = null;
         if (message.Action == "pick")
         {
@@ -181,6 +200,14 @@ internal sealed class MainWindow : Form
             }
             var folder = current ?? throw new IOException("请先打开文件夹。");
             if (message.Token != folder.Token) throw new IOException("已切换文件夹。");
+            if (message.Action == "forget") return workspaces.Forget(message.Path);
+            if (message.Action == "workspace")
+            {
+                var path = workspaces.Resolve(message.Path);
+                try { return await Task.Run(() => Activate(path, false)); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                { throw new IOException("无法打开这个目录，请检查位置或访问权限。", e); }
+            }
             if (message.Action == "reveal")
             {
                 var file = folder.Resolve(message.Path);
@@ -222,10 +249,12 @@ internal sealed class MainWindow : Form
         args.Cancel = true;
         if (pendingClose != null) return;
         pendingClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pendingSaved = false;
         try
         {
             web.CoreWebView2.PostWebMessageAsJson("""{"command":"close"}""");
-            closed = await pendingClose.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            pendingSaved = await pendingClose.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            closed = pendingSaved;
         }
         catch (Exception)
         {
@@ -233,6 +262,17 @@ internal sealed class MainWindow : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
         finally { pendingClose = null; }
+        if (closed && pendingSaved)
+        {
+            try { updates.InstallIfNeeded(); }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "更新失败，请确认程序所在目录可写。\n" + error.Message,
+                    "Znote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (updates.Restart) closed = false;
+            }
+        }
+        updates.Restart = false;
         if (closed) BeginInvoke(Close);
     }
 
@@ -264,11 +304,21 @@ internal sealed class MainWindow : Form
                             const {x, y, width, height} = button.getBoundingClientRect();
                             return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
                         });
-                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                    menu.querySelector('button:last-child')?.click();
                     return visible;
                 })()
                 """);
             if (settings != "true") throw new IOException("文件夹设置菜单超出窗口或选项被遮挡。");
+            var version = await core.ExecuteScriptAsync("""
+                (() => {
+                    const info = document.querySelector('dialog .version small')?.textContent;
+                    const off = document.querySelector('dialog .auto-update')?.ariaChecked === 'false';
+                    document.querySelector('dialog header button')?.click();
+                    return off ? info?.split('v').pop() : null;
+                })()
+                """);
+            if (version != JsonSerializer.Serialize(updates.Current)) throw new IOException("软件更新窗口或版本号异常。");
+            updates.TestReplacement();
             var changed = await core.ExecuteScriptAsync("""
                 (() => {
                     const h = document.querySelector('.ProseMirror h1');
@@ -288,6 +338,7 @@ internal sealed class MainWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        updates.Dispose();
         if (testing)
         {
             var note = Path.Combine(SamplePath, "旅行手记", "京都散步计划.md");

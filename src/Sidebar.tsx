@@ -29,6 +29,8 @@ import {
   EyeOff,
   BookOpen,
   FileArchive,
+  ArrowUpCircle,
+  LoaderCircle,
 } from 'lucide-react'
 import { base, errorText, ext, isImage, isNote, parent, type Folder, type Entry } from './files'
 import { Brand, Menu, Tool } from './ui'
@@ -53,6 +55,9 @@ type Props = {
   defaultDir: string
   open: (path: string) => void
   pick: (sample?: boolean) => void
+  reopen: (path: string) => void
+  forget: (path: string) => void
+  updates: { open?: () => void; ready: boolean; pending: boolean }
   collapse: () => void
   refreshTree: () => void
   star: (path: string) => void
@@ -227,6 +232,7 @@ export function Sidebar(props: Props) {
   const [showFiles, setShowFiles] = useState(true)
   const [showStars, setShowStars] = useState(true)
   const scroller = useRef<HTMLDivElement>(null)
+  const activeWorkspace = useRef<HTMLButtonElement>(null)
   const target = defaultDir || parent(active)
   const close = () => setMenu('')
   function expand(path: string) {
@@ -238,6 +244,9 @@ export function Sidebar(props: Props) {
     setQuery('')
     setShowFiles(true)
   }
+  useEffect(() => {
+    if (menu === 'vault') activeWorkspace.current?.scrollIntoView({ block: 'nearest' })
+  }, [menu])
   useEffect(() => {
     if (active) expand(parent(active))
   }, [active])
@@ -285,7 +294,7 @@ export function Sidebar(props: Props) {
   const item = context?.item
   const actions = (
     <>
-      <button onClick={() => props.pick()}>
+      <button onClick={() => props.pick()} title={native ? '打开文件夹并添加为笔记空间' : undefined}>
         <FolderOpen />
         打开文件夹…<kbd>{shortcut('O')}</kbd>
       </button>
@@ -316,7 +325,55 @@ export function Sidebar(props: Props) {
             <span className="name">{folder.name}</span>
             <ChevronDown size={15} />
           </button>
-          {menu === 'vault' && <Menu close={close}>{actions}</Menu>}
+          {menu === 'vault' && (
+            <Menu close={close} className="folder-picker">
+              {actions}
+              {!!folder.workspaces?.length && (
+                <>
+                  <hr />
+                  <small>笔记空间</small>
+                  <div className="workspaces">
+                    {folder.workspaces.map((path) => {
+                      const name = path.split(/[\\/]/).pop() || path
+                      const current = path === folder.id
+                      return (
+                        <div className="workspace" key={path}>
+                          <button
+                            className="workspace-open"
+                            ref={current ? activeWorkspace : undefined}
+                            title={path}
+                            aria-current={current ? 'true' : undefined}
+                            onClick={() => !current && props.reopen(path)}
+                          >
+                            {current ? <Check /> : <FolderIcon />}
+                            <span>
+                              <bdi>{name}</bdi>
+                              <bdi className="workspace-path" dir="rtl">
+                                <bdi dir="ltr">{path}</bdi>
+                              </bdi>
+                            </span>
+                          </button>
+                          {!current && (
+                            <button
+                              className="workspace-remove"
+                              title="移除笔记空间，保留文件"
+                              aria-label={'从笔记空间中移除 ' + path}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                props.forget(path)
+                              }}
+                            >
+                              <X />
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+            </Menu>
+          )}
         </div>
         <Tool label="收起侧边栏" icon={PanelLeft} onClick={props.collapse} size={18} />
       </div>
@@ -414,6 +471,14 @@ export function Sidebar(props: Props) {
           <FolderOpen size={17} />
           打开文件夹
         </button>
+        {props.updates.ready && (
+          <Tool
+            className="update-ready"
+            label="新版已就绪"
+            icon={ArrowUpCircle}
+            onClick={props.updates.open}
+          />
+        )}
         <div className="pop">
           <Tool
             label="文件夹设置"
@@ -431,6 +496,17 @@ export function Sidebar(props: Props) {
               </button>
               <hr />
               {actions}
+              {props.updates.open && (
+                <>
+                  <hr />
+                  <button onClick={props.updates.open}>
+                    <ArrowUpCircle />
+                    软件更新
+                    {props.updates.ready && <span className="tail green">已就绪</span>}
+                    {props.updates.pending && <LoaderCircle className="tail spin" />}
+                  </button>
+                </>
+              )}
               {!native && <small>浏览器预览版</small>}
             </Menu>
           )}

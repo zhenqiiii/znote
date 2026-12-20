@@ -10,7 +10,7 @@ macOS 和 Windows 共用 [`src/`](../src/) 中的界面、Markdown 编辑器和�
 2. 运行 `npm run dev`，用浏览器打开终端显示的本地地址。
 3. 打开示例笔记《京都散步计划》，选中一段文字。确认选区上方出现格式工具栏。
 
-浏览器预览版的示例数据保存在浏览器中，和桌面版的示例文件相互独立。
+浏览器预览版的示例数据保存在浏览器中，和桌面版的示例文件相互独立。笔记空间和软件更新由桌面程序管理。
 
 ## 测试与打包
 
@@ -18,16 +18,24 @@ macOS 和 Windows 共用 [`src/`](../src/) 中的界面、Markdown 编辑器和�
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm test` | 在独立的 Chrome 环境中测试编辑器，再测试当前平台的文件操作。 |
-| `npm run test:win` | 单独测试 Windows 版的文件读写逻辑。 |
+| `npm test` | 在独立的 Chrome 环境中测试编辑器、空间切换和更新开关，再测试当前平台的本地读写、空间列表和更新包校验。 |
+| `npm run test:win` | 测试 Windows 的文件读写、空间列表、更新包校验和替换失败后的恢复。 |
 | `npm run app` | 在 Mac 上生成 `Znote.app`，同时打包支持 Apple 芯片和 Intel 芯片的通用版 ZIP。 |
 | `npm run app:win` | 生成内含 .NET 运行库的 Windows x64 EXE。 |
 
 在仓库根目录的 `release/` 中查看打包结果。两个应用都用 [`assets/Znote.png`](../assets/Znote.png) 生成图标。应用和下载文件名共用 [`package.json`](../package.json) 中的版本号。
 
+## 笔记空间和更新
+
+桌面版按添加顺序保存用户选过的文件夹。Mac 使用系统偏好设置中的 `workspaces`，Windows 使用 `%LOCALAPPDATA%\Znote\workspaces.json`。切换空间前先保存当前笔记。程序只允许从已登记的路径切换，新增空间需要经过系统文件夹选择器。示例笔记有独立入口。
+
+两端使用 [GitHub 最新正式版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)，只接受本仓库中版本更高的正式版。请保留 `v主版本.次版本.修订号` 标签和两个文件名格式。例如 `v0.2.0` 对应 `Znote-v0.2.0-macOS-universal.zip` 和 `Znote-v0.2.0-Windows-x64.exe`。
+
+应用会比对 [GitHub 提供的文件大小和 SHA-256 校验值](https://docs.github.com/en/rest/releases/assets)，再核对程序身份和版本。发布包和校验值都来自 GitHub，当前没有独立的开发者签名。自动更新要求程序所在目录可写。Mac 在同一磁盘上交换应用，Windows 在 EXE 旁保留一份以 `.znote-previous` 结尾的上一版备份。
+
 ## 发布同一版本的两个桌面程序
 
-[GitHub Actions 发布流程](../.github/workflows/release.yml) 分别在 macOS 和 Windows 上构建和测试。Windows 还会运行打包后的 EXE，检查设置菜单、编辑示例笔记，并在窗口关闭后核对保存的内容。
+[GitHub Actions 发布流程](../.github/workflows/release.yml) 分别在 macOS 和 Windows 上构建和测试。Windows 还会运行 EXE 的临时副本，检查更新界面、替换正在运行的程序、编辑示例笔记，并在退出后核对保存结果和程序校验值。
 
 1. 更新 `package.json` 和 `package-lock.json` 中的版本号。
 2. 在[发布说明](../RELEASE.md)的第一行用 `# ` 加中文标题概括本次更新，其余内容作为发布正文。发布流程自动在标题前加上 Znote 和版本号。

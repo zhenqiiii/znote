@@ -373,3 +373,201 @@ test('paragraph styles and colors follow the selection on resize and scroll', as
     await page.keyboard.press('Escape')
   }
 })
+
+async function desktop(t, automatic = false) {
+  const page = await browser.newPage({ viewport: { width: 740, height: 480 }, locale: 'zh-CN' })
+  page.setDefaultTimeout(6500)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  t.after(async () => {
+    await page.close()
+    assert.deepEqual(errors, [])
+  })
+  await page.clock.install()
+  await page.addInitScript((automatic) => {
+    let workspaces = [
+      '/论文/research',
+      '/实验/research',
+      '/已移动/文献综述',
+      '/非常长的文件夹名称'.repeat(6) + '/研究/资料汇总',
+      'C:\\Users\\Student\\Documents\\科研记录',
+      '/文稿/选题',
+      '/工作/周报',
+      '/项目/笔记',
+      '/课程/概率论',
+      '/备份/实验笔记',
+    ]
+    let id = workspaces[0]
+    let token = 1
+    window.calls = []
+    window.latest = '0.3.0'
+    localStorage.setItem('znote:last:' + id, JSON.stringify('笔记.md'))
+    const postMessage = async (req) => {
+      window.calls.push(req)
+      const { action, path } = req
+      if (action === 'updateInfo') return { version: '0.2.0', automatic }
+      if (action === 'checkUpdate') return window.latest
+      if (action === 'downloadUpdate' && window.hold) return new Promise((r) => (window.releaseDownload = r))
+      if (action === 'setUpdates' || action === 'downloadUpdate' || action === 'installUpdate') return true
+      if (action !== 'start' && req.token !== String(token)) throw Error('已切换文件夹')
+      if (action === 'workspace') {
+        if (path.includes('已移动')) throw Error('无法打开这个目录')
+        id = path
+        token++
+      }
+      if (action === 'start' || action === 'workspace') {
+        return { id, name: id.split(/[\\/]/).pop(), workspaces, token: String(token), sample: false }
+      }
+      if (action === 'forget') return (workspaces = workspaces.filter((p) => p !== path))
+      if (action === 'list') return [{ path: '笔记.md', dir: false }]
+      if (action === 'read') return { kind: 'text', content: '# 研究计划\n', version: '1', size: 15 }
+      if (action === 'write') {
+        if (window.failSave) throw Error('文件已在外部修改')
+        return '2'
+      }
+      throw Error(action)
+    }
+    window.webkit = { messageHandlers: { znote: { postMessage } } }
+  }, automatic)
+  await page.goto(origin)
+  await page.locator('.ProseMirror h1').waitFor()
+  await page.evaluate(() => document.querySelector('.app').style.setProperty('--sidebar', '205px'))
+  const menu = () => page.locator('.vault-btn').click()
+  const updates = async () => {
+    await page.getByRole('button', { name: '文件夹设置' }).click()
+    await page.locator('.side-bottom .menu button', { hasText: '软件更新' }).click()
+    await page.locator('dialog .updates').waitFor()
+  }
+  return { page, menu, updates }
+}
+
+test('workspaces fit, scroll, disambiguate names and switch back to the last note', async (t) => {
+  const { page, menu } = await desktop(t)
+  await menu()
+  const list = page.locator('.workspaces')
+  await page.getByText('笔记空间', { exact: true }).waitFor()
+  const current = page.locator('.workspace-open[aria-current]')
+  assert.equal(await current.getAttribute('title'), '/论文/research')
+  assert.equal(await list.locator('.workspace').count(), 10)
+  assert.ok(
+    await list.evaluate((el) => {
+      const menu = el.closest('.menu')
+      const r = menu.getBoundingClientRect()
+      return (
+        r.top >= 0 &&
+        r.bottom <= innerHeight &&
+        r.left >= 0 &&
+        r.right <= innerWidth &&
+        el.scrollWidth <= el.clientWidth &&
+        el.scrollHeight > el.clientHeight &&
+        el.clientHeight % el.firstElementChild.clientHeight === 0
+      )
+    }),
+  )
+  await list.locator('.workspace-open').last().scrollIntoViewIfNeeded()
+  assert.ok(await list.evaluate((el) => el.scrollTop > 0))
+  await list.getByTitle('/已移动/文献综述').click()
+  await page.locator('.toast', { hasText: '无法打开这个目录' }).waitFor()
+  assert.equal(await page.locator('.paper h1').textContent(), '研究计划')
+  await menu()
+  await page.getByRole('button', { name: '从笔记空间中移除 /已移动/文献综述' }).click()
+  await list.getByTitle('/已移动/文献综述').waitFor({ state: 'detached' })
+  await list.getByTitle('/实验/research').click()
+  await page.locator('.paper h1').waitFor({ state: 'detached' })
+  await menu()
+  assert.equal(await current.getAttribute('title'), '/实验/research')
+  assert.equal(await list.locator('.workspace-open').first().getAttribute('title'), '/论文/research')
+  await list.getByTitle('/论文/research').click()
+  await page.locator('.paper h1').waitFor()
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((c) => c.action === 'workspace').map((c) => c.token)),
+    ['1', '1', '2'],
+  )
+})
+
+test('failed save keeps the current folder and blocks restart until edits are safe', async (t) => {
+  const { page, menu } = await desktop(t)
+  await page.evaluate(() => (window.failSave = true))
+  await page.locator('.paper h1').click()
+  await page.keyboard.insertText('未保存')
+  await menu()
+  await page.getByTitle('/实验/research').click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'write'))
+  assert.equal(await page.evaluate(() => window.znoteClose()), false)
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'workspace')), false)
+  assert.ok((await page.locator('.paper h1').textContent()).includes('未保存'))
+  assert.equal(await page.locator('.work').evaluate((el) => el.inert), false)
+  await page.evaluate(() => (window.failSave = false))
+  await menu()
+  await page.getByTitle('/实验/research').click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'workspace'))
+  assert.ok(
+    await page.evaluate(() =>
+      window.calls
+        .filter((c) => c.action === 'write')
+        .at(-1)
+        .text.includes('未保存'),
+    ),
+  )
+})
+
+test('automatic updates off keeps checks, downloads and restart under user control', async (t) => {
+  const { page, updates } = await desktop(t)
+  await page.clock.fastForward(5000)
+  await updates()
+  const toggle = page.getByRole('switch', { name: '自动更新' })
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c.action === 'checkUpdate'))))
+  await page.getByText('检查更新', { exact: true }).click()
+  await page.locator('.update-status.available').waitFor()
+  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c.action === 'downloadUpdate'))))
+  await page.getByText('下载更新', { exact: true }).click()
+  await page.locator('.update-status.ready').waitFor()
+  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c.action === 'installUpdate'))))
+  await page.getByText('重启并更新', { exact: true }).click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'installUpdate'))
+})
+
+test('automatic download can be cancelled and a stale reply cannot start an update', async (t) => {
+  const { page, updates } = await desktop(t, true)
+  await page.evaluate(() => (window.hold = true))
+  await page.clock.fastForward(3000)
+  await page.waitForFunction(() => !!window.releaseDownload)
+  await updates()
+  const toggle = page.getByRole('switch', { name: '自动更新' })
+  await toggle.click()
+  await page.locator('.auto-update[aria-checked=false]').waitFor()
+  await page.evaluate(() => {
+    window.releaseDownload(true)
+    window.hold = false
+  })
+  await page.clock.fastForward(86400000)
+  assert.equal(await page.locator('.update-ready').count(), 0)
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'checkUpdate').length), 1)
+  await toggle.click()
+  await page.locator('.update-status.ready').waitFor()
+  await page.getByText('稍后', { exact: true }).click()
+  await page.getByRole('button', { name: '新版已就绪' }).click()
+  await toggle.click()
+  await page.locator('.auto-update[aria-checked=false]').waitFor()
+  assert.equal(await page.locator('.update-ready').count(), 0)
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((c) => c.action === 'setUpdates').map((c) => c.enabled)),
+    [false, true, false],
+  )
+})
+
+test('successful checks survive restart and run again the following day', async (t) => {
+  const { page, updates } = await desktop(t, true)
+  await page.evaluate(() => (window.latest = ''))
+  await page.clock.fastForward(3000)
+  await updates()
+  await page.locator('.update-status.current').waitFor()
+  await page.reload()
+  await page.locator('.paper h1').waitFor()
+  await page.clock.fastForward(5 * 60 * 1000)
+  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c.action === 'checkUpdate'))))
+  await page.clock.fastForward(86400000)
+  await page.locator('.update-ready').waitFor()
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'checkUpdate').length), 1)
+})

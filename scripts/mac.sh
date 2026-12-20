@@ -6,7 +6,7 @@ app=Znote.app
 res="$app/Contents/Resources"
 mkdir -p .build/cache release "$app/Contents/MacOS" "$res/web" "$res/samples"
 for arch in arm64 x86_64; do
-  swiftc -O -module-cache-path .build/cache -target "$arch-apple-macosx14.0" native/Folder.swift native/main.swift -o ".build/Znote-$arch"
+  swiftc -O -module-cache-path .build/cache -target "$arch-apple-macosx14.0" native/*.swift -o ".build/Znote-$arch"
 done
 lipo -create .build/Znote-arm64 .build/Znote-x86_64 -output .build/Znote
 lipo .build/Znote -verify_arch arm64 x86_64
