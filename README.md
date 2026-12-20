@@ -17,12 +17,12 @@
 
 ## 下载与安装
 
-根据你的系统选择 Znote v0.3.2 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的系统选择 Znote v0.3.3 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统 | 下载 | 打开方式 |
 | --- | --- | --- |
-| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.3.2/Znote-v0.3.2-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.3.2/Znote-v0.3.2-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.3.3/Znote-v0.3.3-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.3.3/Znote-v0.3.3-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 本版未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
 
@@ -81,6 +81,8 @@ Mac 使用 `⌘` 键，Windows 使用 `Ctrl` 键。
 **文件排序**　点击左侧「文件」一行的排序图标，按文件名、修改时间或创建时间排序。每种方式都能切换方向，文件夹始终排在文件前面。比如选择「修改时间 新到旧」，刚保存的笔记会排到所在目录的文件首位。
 
 **管理目录**　右击文件夹可以新建笔记或子文件夹。右击文件或文件夹可以重命名、在当前空间内移动、复制完整路径或删除。选择「创建副本」可以在原目录复制文件，重名时会自动编号。点击「文件」一行的刷新图标重新读取目录。
+
+**拖动文件和文件夹**　拖到目标文件夹，高亮后松开即可移动。悬停约半秒可以展开子目录。把文件拖到侧栏底部的「移到根目录」或「文件」标题，就能移回空间根目录。按 `Esc` 取消。
 
 **删除与恢复**　在目录、收藏或搜索结果中选择「删除」，确认后，原文件会移到 Mac 废纸篓或 Windows 回收站。删除文件夹会一并移走里面的内容。误删后可以在系统里恢复，再刷新目录。如果只想从收藏列表移除文件，请选「取消收藏」。
 

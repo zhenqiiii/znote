@@ -340,6 +340,46 @@ internal sealed class MainWindow : Form
         throw new IOException("重命名笔记空间失败，或原目录绑定发生变化。");
     }
 
+    // Exercise the pointer events in the packaged WebView on the disposable sample tree.
+    private async Task TestDrag(CoreWebView2 core)
+    {
+        await core.ExecuteScriptAsync("document.querySelector('[aria-label=折叠全部]').click()");
+        var pair = await core.ExecuteScriptAsync("""
+            (() => {
+                const rows = [...document.querySelectorAll('.root-files > div > .row > .file')];
+                const file = rows.find(b => !b.hasAttribute('aria-expanded'));
+                const folder = rows.filter(b => b.hasAttribute('aria-expanded')).at(-1);
+                file.scrollIntoView({block:'center'});
+                const point = b => {
+                    const r = b.getBoundingClientRect();
+                    return {name:b.title, x:r.x + r.width / 2, y:r.y + r.height / 2};
+                };
+                return [point(file), point(folder)];
+            })()
+            """);
+        using var json = JsonDocument.Parse(pair);
+        var file = json.RootElement[0];
+        var folder = json.RootElement[1];
+        var source = Path.Combine(SamplePath, file.GetProperty("name").GetString()!);
+        var moved = Path.Combine(SamplePath, folder.GetProperty("name").GetString()!, Path.GetFileName(source));
+        var original = File.ReadAllBytes(source);
+        Task Mouse(string type, JsonElement row) => core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+            JsonSerializer.Serialize(new { type, x = row.GetProperty("x"), y = row.GetProperty("y"),
+                button = "left", buttons = type == "mouseReleased" ? 0 : 1, clickCount = 1 }));
+        await Mouse("mousePressed", file);
+        await Mouse("mouseMoved", folder);
+        await Mouse("mouseReleased", folder);
+        for (var retry = 0; retry < 50; retry++)
+        {
+            await Task.Delay(100);
+            if (!File.Exists(moved)) continue;
+            if (!File.Exists(source) && original.SequenceEqual(File.ReadAllBytes(moved))
+                && await core.ExecuteScriptAsync("!document.querySelector('dialog[open], .move-badge')") == "true") return;
+            break;
+        }
+        throw new IOException("拖动文件后未能在目标目录找到原始内容。");
+    }
+
     private async Task TestImage(CoreWebView2 core)
     {
         await core.ExecuteScriptAsync("""
@@ -430,6 +470,7 @@ internal sealed class MainWindow : Form
                 """);
             if (version != JsonSerializer.Serialize(updates.Current)) throw new IOException("软件更新设置或版本号异常。");
             await TestWorkspaceName(core);
+            await TestDrag(core);
             updates.TestReplacement();
             var changed = await core.ExecuteScriptAsync("""
                 (() => {

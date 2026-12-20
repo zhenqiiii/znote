@@ -46,6 +46,7 @@ import { Menu, Tool } from './ui'
 import { WorkspaceMenu, type WorkspaceNames } from './Workspaces'
 import { FileOrderMenu, orderEntries, readOrder, type FileOrder } from './FileOrder'
 import { setWorkspaceState, workspaceState } from './preferences'
+import { useTreeDrag } from './useTreeDrag'
 
 type Context = { x: number; y: number; item: Entry }
 type Tree = {
@@ -60,6 +61,7 @@ type Tree = {
   target: string
   toggle: (path: string) => void
   context: (e: MouseEvent, item: Entry) => void
+  drag: ReturnType<typeof useTreeDrag>['start']
 }
 type Props = {
   names: WorkspaceNames
@@ -82,6 +84,7 @@ type Props = {
   selectDir: (path: string) => void
   create: (dir: string, type: 'file' | 'folder' | 'rename', path?: string) => void
   manage: (action: FileAction, item: Entry) => void
+  move: (item: Entry, dir: string) => void
   search: RefObject<HTMLInputElement | null>
 }
 
@@ -133,7 +136,12 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
   }, [folder, dir, refresh, hidden, order, saved])
   if (error) return <div className="tree-message">{error}</div>
   if (!items) return null
-  if (!items.length) return <div className="tree-message">空文件夹</div>
+  if (!items.length)
+    return (
+      <div className="tree-message" data-drop-dir={dir}>
+        空文件夹
+      </div>
+    )
   return (
     <div className={dir ? 'branch' : 'root-files'}>
       {items.map((item) => {
@@ -144,6 +152,7 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
         return (
           <div key={path}>
             <div
+              data-drop-dir={isDir ? path : undefined}
               onContextMenu={(e) => tree.context(e, item)}
               className={
                 'row' + (path === tree.active ? ' current' : isDir && tree.target === path ? ' target' : '')
@@ -152,6 +161,7 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
               <button
                 className="file"
                 title={path}
+                onPointerDown={(e) => tree.drag(e, item)}
                 aria-expanded={isDir ? expanded : undefined}
                 aria-current={path === tree.active ? 'page' : undefined}
                 onClick={() => (isDir ? tree.toggle(path) : tree.open(path))}
@@ -185,6 +195,7 @@ function Matches({
   hidden,
   choose,
   context,
+  drag,
 }: {
   folder: Folder
   rootName: string
@@ -192,6 +203,7 @@ function Matches({
   hidden: boolean
   choose: (p: string) => void
   context: Tree['context']
+  drag: Tree['drag']
 }) {
   const [results, setResults] = useState<string[]>([])
   const [done, setDone] = useState(false)
@@ -231,6 +243,7 @@ function Matches({
         <button
           key={path}
           title={path}
+          onPointerDown={(e) => drag(e, { path, dir: false })}
           onClick={() => choose(path)}
           onContextMenu={(e) => context(e, { path, dir: false })}
         >
@@ -275,7 +288,10 @@ export function Sidebar(props: Props) {
   useEffect(() => {
     const container = scroller.current
     if (!container) return
-    const move = () => container.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
+    const move = () => {
+      if (!container.closest('.moving'))
+        container.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
+    }
     const observer = new MutationObserver(move)
     observer.observe(container, { childList: true, subtree: true })
     move()
@@ -285,7 +301,13 @@ export function Sidebar(props: Props) {
       clearTimeout(timer)
     }
   }, [active])
+  const { dragging, badge, start } = useTreeDrag({
+    scroll: scroller,
+    expand,
+    move: folder.manage ? props.move : undefined,
+  })
   const tree: Tree = {
+    drag: start,
     order,
     savedIn: props.savedIn,
     folder,
@@ -313,8 +335,9 @@ export function Sidebar(props: Props) {
     },
   }
   const item = context?.item
+  const showRoot = dragging && parent(dragging.path)
   return (
-    <aside className="sidebar">
+    <aside className={'sidebar' + (dragging ? ' moving' : '')}>
       <div className="side-top" data-drag>
         <WorkspaceMenu
           folder={folder}
@@ -361,6 +384,7 @@ export function Sidebar(props: Props) {
         {query.trim() ? (
           <Matches
             key={refresh}
+            drag={start}
             context={tree.context}
             folder={folder}
             rootName={props.names.label(folder)}
@@ -386,6 +410,7 @@ export function Sidebar(props: Props) {
                       <button
                         className="file"
                         title={path}
+                        onPointerDown={(e) => start(e, { path, dir: false })}
                         onClick={() => props.open(path)}
                         onContextMenu={(e) => tree.context(e, { path, dir: false })}
                       >
@@ -396,7 +421,7 @@ export function Sidebar(props: Props) {
                   ))}
               </div>
             )}
-            <div className="section-title">
+            <div className="section-title" data-drop-dir="">
               <button onClick={() => setShowFiles(!showFiles)} aria-expanded={showFiles}>
                 {showFiles ? <ChevronDown /> : <ChevronRight />}文件
               </button>
@@ -437,12 +462,32 @@ export function Sidebar(props: Props) {
           </>
         )}
       </div>
-      <div className="side-bottom">
-        <Tool label="设置" className="settings-button" icon={Settings2} onClick={props.openSettings}>
-          设置
-        </Tool>
-        {props.showUpdate && (
-          <Tool className="update-ready" label="新版已就绪" icon={ArrowUpCircle} onClick={props.showUpdate} />
+      {dragging && (
+        <div ref={badge} className="move-badge" aria-hidden>
+          {dragging.dir ? <FolderIcon size={15} /> : <FileIcon path={dragging.path} size={15} />}
+          <span className="name">{base(dragging.path)}</span>
+        </div>
+      )}
+      {/* Keep the drop zone mounted even if the mouse is released before the next paint. */}
+      <div className={'side-bottom' + (showRoot ? ' drop-root' : '')} data-drop-dir="">
+        {showRoot ? (
+          <>
+            <FolderInput size={16} /> 移到根目录
+          </>
+        ) : (
+          <>
+            <Tool label="设置" className="settings-button" icon={Settings2} onClick={props.openSettings}>
+              设置
+            </Tool>
+            {props.showUpdate && (
+              <Tool
+                className="update-ready"
+                label="新版已就绪"
+                icon={ArrowUpCircle}
+                onClick={props.showUpdate}
+              />
+            )}
+          </>
         )}
       </div>
       {context && item && (

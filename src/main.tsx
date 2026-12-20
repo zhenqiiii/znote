@@ -457,6 +457,7 @@ function App() {
           star={star}
           stars={stars}
           create={(dir, type, path) => ask(type, dir, path)}
+          move={(item, dir) => void manage('move', item, join(dir, base(item.path)))}
           manage={(action, item) => {
             if (action === 'move' || action === 'trash') {
               invalid('')

@@ -486,6 +486,47 @@ main[hidden] {
   color: var(--accent);
   background: var(--selected);
 }
+.sidebar.moving,
+.sidebar.moving button {
+  cursor: grabbing;
+}
+.moving [data-drag-source] {
+  opacity: 0.48;
+}
+.moving .row-hit {
+  display: none;
+}
+.drop-root {
+  justify-content: center;
+  gap: 7px;
+  color: var(--accent);
+  background: #edf5f1;
+}
+.moving [data-drop-active] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: var(--selected);
+  border-radius: 6px;
+  color: var(--accent);
+}
+.move-badge {
+  position: fixed;
+  z-index: 35;
+  pointer-events: none;
+  top: 0;
+  left: 0;
+  transform: translateY(-100px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fffffff5;
+  border-radius: 7px;
+  border: 1px solid #cbdcd6;
+  box-shadow: 0 4px 16px #17252220;
+  max-width: 230px;
+}
 .green,
 .file .green {
   color: #399579;

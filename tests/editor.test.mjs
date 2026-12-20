@@ -1412,3 +1412,126 @@ test('copy path, unique file copies and deleting an attachment from search act o
   assert.equal((await calls('trash'))[0].path, '插图.png')
   assert.equal(await page.locator('.current-crumb b').textContent(), '笔记.md')
 })
+
+async function point(locator) {
+  const { x, y, width, height } = await locator.boundingBox()
+  return [x + width / 2, y + height / 2]
+}
+
+async function dragFrom(page, source) {
+  await source.scrollIntoViewIfNeeded()
+  const [x, y] = await point(source)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 9, y, { steps: 3 })
+  await page.locator('.move-badge').waitFor()
+}
+
+test('drag a note into a folder and back to root without a dialog, retaining favorites and saving edits', async (t) => {
+  const { page, file, calls } = await fileMenu(t)
+  await page.setViewportSize({ width: 950, height: 735 })
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('拖动前')
+  await file('笔记.md').dragTo(file('资料'))
+  await file('资料/笔记.md').waitFor()
+  await page.locator('.crumbs[title="资料/笔记.md"]').waitFor()
+  await page.locator('.favorites .file[title="资料/笔记.md"]').waitFor()
+  assert.equal((await calls('move'))[0].version, '2')
+  assert.ok((await calls('write'))[0].text.includes('拖动前'))
+  assert.equal(await page.locator('dialog').count(), 0)
+  await dragFrom(page, file('资料/笔记.md'))
+  await page.locator('.drop-root').hover()
+  await page.locator('.drop-root[data-drop-active]').waitFor()
+  await page.mouse.up()
+  await file('笔记.md').waitFor()
+  await page.locator('.crumbs[title="笔记.md"]').waitFor()
+  assert.equal((await calls('move')).length, 2)
+  assert.equal(await page.locator('.move-badge, [data-drop-active], .drop-root, dialog').count(), 0)
+})
+
+test('dragging a folder supports hover expansion and rejects its own descendants, escape and same-parent drops', async (t) => {
+  const { page, file, calls } = await fileMenu(t)
+  await page.setViewportSize({ width: 940, height: 740 })
+  await page.evaluate(() => {
+    window.entries.资料.push({ path: '资料/子目录', dir: true })
+    window.entries['资料/子目录'] = []
+    window.entries.资料库.push({ path: '资料库/目标', dir: true })
+    window.entries['资料库/目标'] = []
+  })
+  await file('资料').click()
+  await file('资料').dragTo(file('资料/子目录'))
+  await file('资料/文献.md').dragTo(file('资料'))
+  await file('资料/文献.md').dragTo(page.locator('.ProseMirror h1'))
+  assert.equal((await calls('move')).length, 0)
+  assert.equal(await page.locator('.current-crumb b').textContent(), '笔记.md')
+  await dragFrom(page, file('资料'))
+  await file('资料库').hover()
+  await page.locator('[data-drop-active][data-drop-dir="资料库"]').waitFor()
+  await file('资料库/目标').waitFor()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  assert.equal((await calls('move')).length, 0)
+  assert.equal(await page.locator('.move-badge, [data-drop-active]').count(), 0)
+  await file('资料').dragTo(file('资料库/目标'))
+  await file('资料库/目标/资料').waitFor()
+  assert.equal((await calls('move')).length, 1)
+  assert.equal((await calls('move'))[0].dir, true)
+  if ((await file('资料库/目标/资料').getAttribute('aria-expanded')) !== 'true')
+    await file('资料库/目标/资料').click()
+  await file('资料库/目标/资料/文献.md').click()
+  await page.locator('.crumbs[title="资料库/目标/资料/文献.md"]').waitFor()
+})
+
+test('dragging from search or favorites handles failures, then moves once on retry', async (t) => {
+  const { page, file, calls } = await fileMenu(t)
+  await page.setViewportSize({ width: 940, height: 740 })
+  await page.evaluate(() => {
+    window.failFileAction = true
+  })
+  await page.locator('.favorites .file').dragTo(file('资料库'))
+  await page.getByText('文件被占用', { exact: true }).waitFor()
+  assert.equal(await page.locator('dialog').count(), 0)
+  assert.ok(await file('笔记.md').isVisible())
+  await page.evaluate(() => {
+    window.failFileAction = false
+  })
+  await page.getByRole('textbox', { name: '搜索文件' }).fill('笔记.md')
+  await dragFrom(page, page.locator('.matches button[title="笔记.md"]'))
+  await file('资料库').hover()
+  await page.mouse.up()
+  await file('资料库/笔记.md').waitFor()
+  assert.equal((await calls('move')).length, 2)
+  assert.equal(await page.locator('.move-badge, dialog').count(), 0)
+})
+
+test('drag scrolls a long file tree and does not confuse a short click with a move', async (t) => {
+  const { page, file, button, calls } = await fileMenu(t)
+  await page.evaluate(() => {
+    for (let i = 1; i <= 50; i++) {
+      const path = '目录' + i
+      window.entries[''].push({ path, dir: true })
+      window.entries[path] = []
+    }
+  })
+  await button('刷新目录').click()
+  await file('目录50').waitFor()
+  await file('目录1').scrollIntoViewIfNeeded()
+  const [x, y] = await point(file('目录1'))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 2, y + 1)
+  await page.mouse.up()
+  assert.equal(await file('目录1').getAttribute('aria-expanded'), 'true')
+  assert.equal((await calls('move')).length, 0)
+  await dragFrom(page, file('目录1'))
+  const tree = await page.locator('.tree-scroll').boundingBox()
+  await page.mouse.move(tree.x + 70, tree.y + tree.height - 3)
+  await page.waitForFunction(() => document.querySelector('.tree-scroll').scrollTop > 340)
+  await page.mouse.move(tree.x + 70, tree.y + tree.height / 2)
+  await page.locator('[data-drop-active]').waitFor()
+  const into = await page.locator('[data-drop-active]').getAttribute('data-drop-dir')
+  assert.ok(into.startsWith('目录'))
+  await page.mouse.up()
+  await file(into + '/目录1').waitFor()
+  assert.equal((await calls('move')).length, 1)
+})
