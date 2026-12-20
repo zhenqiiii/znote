@@ -19,7 +19,7 @@
 
 ## 核心功能
 
-- **写作和排版**　新建笔记后就能输入正文，Znote 会用第一行生成文件名。选中文字可以设置颜色和高亮，也可以切换到源码或阅读预览。
+- **写作和排版**　新建富文本笔记时，第一行默认为一级标题，按回车就能写正文。Znote 会用第一行生成文件名。选中文字可以设置颜色和高亮，也可以切换到源码或阅读预览。
 - **多标签页**　拖动标签调整顺序。下次启动时，Znote 会恢复标签、阅读位置和光标。每个笔记空间单独保存这些设置。
 - **搜索和替换**　按文件名、路径或正文搜索。点击高亮片段就能跳到对应段落。文内查找支持区分大小写，富文本和源码模式都能单个或全部替换。
 - **图片和链接**　粘贴或拖入本地图片，拖动图片边缘调整大小。在 Znote 中移动或重命名文件时，程序会重新计算链接。涉及其他笔记时，会先请你确认。
@@ -29,12 +29,12 @@
 
 ## 下载并安装
 
-根据你的操作系统下载 Znote v0.4.0 安装包。如需查看历史版本或 `SHA256SUMS.txt` 校验文件，见 [发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的操作系统下载 Znote v0.4.1 安装包。如需查看历史版本或 `SHA256SUMS.txt` 校验文件，见 [发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统要求 | 下载包 | 安装与启动方式 |
 | --- | --- | --- |
-| macOS 14 及以上（Apple 芯片 / Intel 芯片） | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.4.0/Znote-v0.4.0-macOS-universal.zip) | 解压后将 `Znote.app` 拖到 **应用程序** 文件夹中打开。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.4.0/Znote-v0.4.0-Windows-x64.exe) | 放入自己拥有写入权限的固定文件夹后双击运行。如果提示缺少 WebView2，先安装 [微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上（Apple 芯片 / Intel 芯片） | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.4.1/Znote-v0.4.1-macOS-universal.zip) | 解压后将 `Znote.app` 拖到 **应用程序** 文件夹中打开。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.4.1/Znote-v0.4.1-Windows-x64.exe) | 放入自己拥有写入权限的固定文件夹后双击运行。如果提示缺少 WebView2，先安装 [微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 > [!NOTE]
 > 安装包未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
@@ -46,8 +46,8 @@
 首次启动时，可以用内置示例《京都散步计划》试写。也可以把一个 `.md` 文件拖进窗口，单独打开它，所在文件夹不会加入笔记空间。
 
 1. 点击左上角的空间名称，选择 **打开文件夹…**，选中自己的本地笔记目录或 Git 仓库。
-2. 在 macOS 上按 `⌘ N`，在 Windows 上按 `Ctrl+N`。Znote 会打开空白的「未命名笔记」。
-3. 在第一行写「读书记录」，按回车后写「今天读完了第一章」。选中「第一章」，点击浮动工具栏中的 **高亮**。
+2. 在 macOS 上按 `⌘ N`，在 Windows 上按 `Ctrl+N`。Znote 会打开空白的「未命名笔记」。想跳过标题，可以先按一次回车。
+3. 在第一行输入标题「读书记录」，按回车后写「今天读完了第一章」。选中「第一章」，点击浮动工具栏中的 **高亮**。
 4. 停止输入约 0.7 秒后，Znote 会自动保存。文件名会变为「读书记录.md」。如果已有同名文件，Znote 会自动加上编号。手动改名后，文件名就由你决定。
 
 想找回这句话，可以按 `⌘ Shift F` 或 `Ctrl+Shift+F` 搜索「第一章」。在当前笔记里查找和替换，按 `⌘ F` 或 `Ctrl+F`。
