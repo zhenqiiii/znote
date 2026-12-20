@@ -14,6 +14,7 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
         var testing = args is ["--self-test"];
+        if (testing) Console.OutputEncoding = System.Text.Encoding.UTF8;
         if (!testing) OpenNotes.Register();
         var desktop = new Desktop(testing);
         desktop.Run(args);
@@ -39,7 +40,7 @@ internal sealed class MainWindow : Form
     private readonly bool testing;
     private Folder? current;
     private string? currentId;
-    private bool ready, closed;
+    private bool ready, closed, testsPassed;
     private readonly OpenNotes notes = new();
     private readonly List<string> pendingFiles;
     private FileSystemWatcher? watcher;
@@ -146,7 +147,11 @@ internal sealed class MainWindow : Form
                     : error.Message;
                 MessageBox.Show(this, reason, "无法启动 Znote", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            else Console.Error.WriteLine(error);
+            else
+            {
+                Console.Error.WriteLine(error);
+                testsPassed = false;
+            }
             ExitCode = 1;
             closed = true;
             Close();
@@ -652,18 +657,23 @@ internal sealed class MainWindow : Form
                         || document.querySelector('.sidebar')?.getClientRects().length
                         || page.querySelector('#attachment-path')?.value !== 'assets'
                         || document.querySelector('.work')?.getClientRects().length) return false;
+                    // innerWidth/Height are integers, but WebView2 returns fractional CSS
+                    // pixels for bounding rects at non-integer zoom levels.
                     const rect = page.getBoundingClientRect();
-                    return rect.left >= 0 && rect.right <= innerWidth
-                        && rect.top >= 0 && rect.bottom <= innerHeight
-                        && content.scrollWidth <= content.clientWidth
-                        && Array.from(page.querySelectorAll('button, select, input')).every(button => {
-                            button.scrollIntoView({block: 'nearest'});
-                            const {x, y, width, height} = button.getBoundingClientRect();
-                            return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-                        });
+                    if (rect.left < 0 || Math.round(rect.right) > innerWidth
+                        || rect.top < 0 || Math.round(rect.bottom) > innerHeight
+                        || content.scrollWidth > content.clientWidth)
+                        return [rect.toJSON(),innerWidth,innerHeight,content.scrollWidth,content.clientWidth];
+                    for (const button of page.querySelectorAll('button, select, input')) {
+                        button.scrollIntoView({block: 'nearest'});
+                        const {x, y, width, height} = button.getBoundingClientRect();
+                        if (!button.contains(document.elementFromPoint(x + width / 2, y + height / 2)))
+                            return [button.className,button.id,x,y,width,height];
+                    }
+                    return true;
                 })()
                 """);
-            if (settings != "true") throw new IOException("设置页面超出窗口或选项被遮挡。");
+            if (settings != "true") throw new IOException($"设置页面超出窗口或选项被遮挡。{settings}");
             await TestTheme(core);
             var version = await core.ExecuteScriptAsync("""
                 (() => {
@@ -691,6 +701,7 @@ internal sealed class MainWindow : Form
             await TestImage(core);
             await TestImageResize(core);
             await TestDocuments(core);
+            testsPassed = true;
             Close();
             return;
         }
@@ -701,7 +712,7 @@ internal sealed class MainWindow : Form
     {
         watcher?.Dispose();
         updates.Dispose();
-        if (testing)
+        if (testing && testsPassed)
         {
             var note = Path.Combine(SamplePath, "旅行手记", "京都散步计划.md");
             var content = File.Exists(note) ? File.ReadAllText(note) : "";
