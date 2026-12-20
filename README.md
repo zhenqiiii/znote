@@ -17,12 +17,12 @@
 
 ## 下载与安装
 
-根据你的系统选择 Znote v0.3.4 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的系统选择 Znote v0.3.5 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统 | 下载 | 打开方式 |
 | --- | --- | --- |
-| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.3.4/Znote-v0.3.4-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.3.4/Znote-v0.3.4-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.3.5/Znote-v0.3.5-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.3.5/Znote-v0.3.5-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 本版未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
 
@@ -55,7 +55,9 @@
 
 点击左下角的 **设置**，在页面下方的 **软件更新** 中查看版本、手动检查更新或切换 **自动更新**。
 
-默认每天从本项目的 GitHub Releases 检查一次正式版。发现新版后，Znote 会在后台下载并校验文件。你可以点击 **重启并更新**，也可以继续写笔记，等正常退出并保存成功后安装。自动安装需要对程序所在目录有写入权限。
+自动更新默认开启。上次确认没有更新后，Znote 会在 24 小时后再次检查 GitHub 上的正式版。如果那时程序已关闭，下次启动时会检查。想立即获取新版，可以点击 **检查更新**。
+
+发现新版后，Znote 会在后台下载并校验文件。你可以点击 **重启并更新**，也可以继续写笔记，等正常退出并保存成功后安装。自动安装需要对程序所在目录有写入权限。
 
 关闭自动更新会取消当前更新。此后只有点击 **检查更新** 才会查询 GitHub，下载和安装由你决定。检查更新时不会上传笔记或空间路径。
 
@@ -75,6 +77,10 @@ Mac 使用 `⌘` 键，Windows 使用 `Ctrl` 键。
 | 恢复到 100% | `⌘ 0` | `Ctrl+0` |
 
 **编辑与阅读**　选中文字后，可以设置标题、加粗、颜色、列表或链接。点击右下角的 **插入** 添加图片、表格或代码块。点击书本图标进入 **阅读预览**。
+
+**调整图片大小**　在富文本编辑中，把鼠标移到图片上，拖动右边缘或右下角即可按比例缩放。按 `Esc` 取消拖动，双击手柄恢复默认大小。调整后的宽度会写入笔记，例如 `<img src="assets/image.png" alt="image.png" width="360">`。原图保持不变。
+
+**切换外观**　默认跟随系统。点击右上角的太阳或月亮图标可以切换深浅色，Znote 会记住你的选择。要恢复自动切换，请在 **设置 → 外观** 中选择 **跟随系统**。
 
 **调整显示大小**　编辑笔记、阅读预览、查看源码或图片时，按快捷键可以在 70% 到 180% 之间缩放。点击右下角的百分比可恢复到 100%。Znote 会记住缩放比例，侧栏和菜单大小保持不变。
 
@@ -103,7 +109,7 @@ Mac 使用 `⌘` 键，Windows 使用 `Ctrl` 键。
 
 | 文件或文件夹 | 内容 |
 | --- | --- |
-| `settings.json` | 全局设置、空间显示名、自动更新开关、上次打开的空间 |
+| `settings.json` | 外观、缩放、空间显示名、自动更新开关、上次打开的空间 |
 | `workspaces.json` | 笔记空间的路径和排列顺序 |
 | `workspaces/` | 每个空间的附件位置、文件排序、收藏和上次查看的文件 |
 | `我的笔记/` | 内置示例和你在示例空间里写的笔记 |
@@ -114,7 +120,7 @@ Mac 使用 `⌘` 键，Windows 使用 `Ctrl` 键。
 
 ## 文件兼容性
 
-标题、列表和加粗使用 Markdown。文字颜色、高亮和下划线用内嵌 HTML 保存，例如 `<span style="color: red">红色</span>`、`<mark>高亮</mark>` 和 `<u>下划线</u>`。其他阅读器是否显示这些样式，取决于它们对 HTML 的支持。
+标题、列表和加粗使用 Markdown。图片宽度、文字颜色、高亮和下划线用内嵌 HTML 保存，例如 `<span style="color: red">红色</span>`、`<mark>高亮</mark>` 和 `<u>下划线</u>`。其他阅读器是否显示这些样式，取决于它们对 HTML 的支持。
 
 **只浏览文件或切换模式不会改写原文。** 富文本编辑可能调整空行和列表符号。如果需要保留原有排版，使用 **源码** 模式编辑。
 
