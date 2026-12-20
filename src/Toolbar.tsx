@@ -35,15 +35,7 @@ import {
 import { SelectionBar } from './SelectionBar'
 import { Menu, Modal, Tool } from './ui'
 import type { Mode } from './document'
-
-const colors = [
-  ['红色', '#cd493d', '#ffdcd9'],
-  ['橙色', '#cb6a1b', '#ffe1c2'],
-  ['黄色', '#a58012', '#ffefa7'],
-  ['绿色', '#218575', '#cef0dc'],
-  ['蓝色', '#316ec5', '#d3e7ff'],
-  ['紫色', '#8357b6', '#e7dbff'],
-]
+import { colors } from './noteColors'
 
 function LinkDialog({ editor, close }: { editor: Editor; close: () => void }) {
   const old = editor.getAttributes('link').href || ''
@@ -187,6 +179,7 @@ export function Toolbar({ editor: e }: { editor: Editor }) {
                     key={color}
                     title={label}
                     aria-label={label}
+                    data-ink={color}
                     style={{ color }}
                     onClick={() =>
                       run()
@@ -205,6 +198,7 @@ export function Toolbar({ editor: e }: { editor: Editor }) {
                     key={color}
                     title={label + '高亮'}
                     aria-label={label + '高亮'}
+                    data-highlight={color}
                     style={{ backgroundColor: color }}
                     onClick={() =>
                       run()

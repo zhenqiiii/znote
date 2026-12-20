@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -23,6 +24,11 @@ internal sealed class MainWindow : Form
     private const string Origin = "https://znote.invalid/";
     private const string Home = Origin + "index.html";
     private static readonly Assembly Resources = typeof(MainWindow).Assembly;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
     private readonly WebView2 web = new() { Dock = DockStyle.Fill };
     private readonly SemaphoreSlim disk = new(1, 1);
     private readonly string data;
@@ -52,6 +58,28 @@ internal sealed class MainWindow : Form
         Shown += Initialize;
         FormClosing += Finish;
         if (testing) ExitCode = 1;
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        // Paint the frame before WebView2 starts. The normal preferences request reports any read error.
+        var dark = Application.SystemColorMode == SystemColorMode.Dark;
+        try
+        {
+            var mode = config.Preferences.Theme;
+            if (mode is "light" or "dark") dark = mode == "dark";
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { }
+        SetWindowTheme(dark);
+    }
+
+    private void SetWindowTheme(bool dark)
+    {
+        var value = dark ? 1 : 0;
+        // Older Windows builds can decline the title bar hint. The editor still changes color.
+        _ = DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref value, sizeof(int));
+        BackColor = web.DefaultBackgroundColor = dark ? Color.FromArgb(27, 29, 32) : Color.White;
     }
 
     private async void Initialize(object? sender, EventArgs e)
@@ -168,6 +196,9 @@ internal sealed class MainWindow : Form
     {
         switch (message.Action)
         {
+            case "darkTitleBar" when message.Enabled is bool dark:
+                SetWindowTheme(dark);
+                return true;
             case "updateInfo": return new { version = updates.Current, automatic = updates.Enabled };
             case "setUpdates" when message.Enabled is bool enabled:
                 updates.SetEnabled(enabled);
@@ -340,7 +371,32 @@ internal sealed class MainWindow : Form
         throw new IOException("重命名笔记空间失败，或原目录绑定发生变化。");
     }
 
-    // Exercise the pointer events in the packaged WebView on the disposable sample tree.
+    private async Task TestTheme(CoreWebView2 core)
+    {
+        foreach (var mode in new[] { "dark", "light", "system" })
+        {
+            await core.ExecuteScriptAsync($"document.querySelector('.theme-picker input[value={mode}]').click()");
+            var expected = mode == "system"
+                ? "(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')"
+                : JsonSerializer.Serialize(mode);
+            for (var i = 0; i < 60 && config.Preferences.Theme != mode; i++) await Task.Delay(25);
+            if (config.Preferences.Theme != mode ||
+                await core.ExecuteScriptAsync($"getComputedStyle(document.documentElement).colorScheme === {expected}") != "true")
+                throw new IOException($"视觉模式未生效或未保存 ({mode})。");
+        }
+    }
+
+    // Use real pointer events in the packaged WebView on the disposable sample tree.
+    private static async Task Drag(CoreWebView2 core, JsonElement start, JsonElement end)
+    {
+        Task Mouse(string type, JsonElement point) => core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+            JsonSerializer.Serialize(new { type, x = point.GetProperty("x"), y = point.GetProperty("y"),
+                button = "left", buttons = type == "mouseReleased" ? 0 : 1, clickCount = 1 }));
+        await Mouse("mousePressed", start);
+        await Mouse("mouseMoved", end);
+        await Mouse("mouseReleased", end);
+    }
+
     private async Task TestDrag(CoreWebView2 core)
     {
         await core.ExecuteScriptAsync("document.querySelector('[aria-label=折叠全部]').click()");
@@ -363,12 +419,7 @@ internal sealed class MainWindow : Form
         var source = Path.Combine(SamplePath, file.GetProperty("name").GetString()!);
         var moved = Path.Combine(SamplePath, folder.GetProperty("name").GetString()!, Path.GetFileName(source));
         var original = File.ReadAllBytes(source);
-        Task Mouse(string type, JsonElement row) => core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
-            JsonSerializer.Serialize(new { type, x = row.GetProperty("x"), y = row.GetProperty("y"),
-                button = "left", buttons = type == "mouseReleased" ? 0 : 1, clickCount = 1 }));
-        await Mouse("mousePressed", file);
-        await Mouse("mouseMoved", folder);
-        await Mouse("mouseReleased", folder);
+        await Drag(core, file, folder);
         for (var retry = 0; retry < 50; retry++)
         {
             await Task.Delay(100);
@@ -402,6 +453,27 @@ internal sealed class MainWindow : Form
             if (loaded == "true" && File.Exists(Path.Combine(SamplePath, "旅行手记", "assets", "插图.jpg"))) return;
         }
         throw new IOException("未能在笔记旁的 assets 文件夹保存并显示图片。");
+    }
+
+    private static async Task TestImageResize(CoreWebView2 core)
+    {
+        var coordinates = await core.ExecuteScriptAsync("""
+            (() => {
+                const image = document.querySelector('.note-image img[alt="京都秋色"]');
+                const grip = image.parentElement.querySelector('[data-resize-handle="right"]');
+                grip.scrollIntoView({block: 'center'});
+                const rect = grip.getBoundingClientRect();
+                const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                return [{x, y}, {x: x - 100, y}, image.width - 100];
+            })()
+            """);
+        using var json = JsonDocument.Parse(coordinates);
+        var points = json.RootElement;
+        await Drag(core, points[0], points[1]);
+        var width = await core.ExecuteScriptAsync("""
+            document.querySelector('.note-image:not([data-size]) img[alt="京都秋色"]')?.width
+            """);
+        if (width != points[2].GetRawText()) throw new IOException("未能拖动图片右侧调整宽度。");
     }
 
     // Run the published executable on a Windows runner with an isolated data directory.
@@ -460,6 +532,7 @@ internal sealed class MainWindow : Form
                 })()
                 """);
             if (settings != "true") throw new IOException("设置页面超出窗口或选项被遮挡。");
+            await TestTheme(core);
             var version = await core.ExecuteScriptAsync("""
                 (() => {
                     const info = document.querySelector('.updates header small')?.textContent;
@@ -484,6 +557,7 @@ internal sealed class MainWindow : Form
             if (changed != "true") throw new IOException("编辑器未接受输入。");
             await Task.Delay(100);
             await TestImage(core);
+            await TestImageResize(core);
             Close();
             return;
         }
@@ -498,6 +572,7 @@ internal sealed class MainWindow : Form
             var note = Path.Combine(SamplePath, "旅行手记", "京都散步计划.md");
             var content = File.Exists(note) ? File.ReadAllText(note) : "";
             if (content.Contains("京都散步计划 ZnoteCI") && content.Contains("(assets/插图.jpg)")
+                && content.Contains("<img src=\"京都秋色.jpg\" alt=\"京都秋色\" width=\"")
                 && config.Preferences.Zoom == 130 && config.State(SamplePath).Sort == "created-desc") ExitCode = 0;
         }
         base.OnFormClosed(e);

@@ -6,6 +6,7 @@ import type { AttachmentLocation } from './attachments'
 export type SettingsSection = 'files' | 'updates'
 
 type Props = {
+  appearance: ReactNode
   section: SettingsSection
   back: () => void
   hidden: boolean
@@ -36,6 +37,7 @@ export function SettingsPage(props: Props) {
       <div className="settings-scroll" tabIndex={-1} ref={content}>
         <div className="settings-content">
           <h1>设置</h1>
+          {props.appearance}
           <section aria-labelledby="files-heading">
             <header>
               <h2 id="files-heading">

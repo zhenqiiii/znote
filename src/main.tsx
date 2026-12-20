@@ -45,6 +45,7 @@ import { useUpdates } from './Updates'
 import { useWorkspaceNames } from './Workspaces'
 import { defaultLocation } from './attachments'
 import { SettingsPage, type SettingsSection } from './Settings'
+import { useAppearance } from './Appearance'
 import { isZoomKey, useZoom } from './Zoom'
 import {
   flushPreferences,
@@ -55,12 +56,14 @@ import {
   workspaceState,
 } from './preferences'
 import './style.css'
+import './motion.css'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
 type History = { paths: string[]; index: number }
 const initial: History = { paths: [], index: -1 }
 
 function App() {
+  const appearance = useAppearance()
   const updates = useUpdates()
   const [folder, setFolder] = useState<Folder>()
   const names = useWorkspaceNames()
@@ -452,6 +455,7 @@ function App() {
           forget={forget}
           openSettings={() => openSettings('files')}
           showUpdate={updates.ready ? () => openSettings('updates') : undefined}
+          collapsed={hide}
           collapse={() => collapse(true)}
           refreshTree={refreshTree}
           star={star}
@@ -524,6 +528,7 @@ function App() {
                 <button
                   className={'save-text' + (doc.error ? ' failed' : '')}
                   title={'保存到本地 (' + shortcut('S') + ')'}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={save}
                 >
                   {doc.error ? <CircleAlert /> : doc.dirty ? <Save /> : <CheckCircle2 />}
@@ -548,47 +553,50 @@ function App() {
                   size={18}
                 />
               )}
-              <div className="pop">
-                <Tool label="更多操作" icon={Ellipsis} size={19} onClick={() => setMore(!more)} />
-                {more && (
-                  <Menu className="right" close={() => setMore(false)}>
-                    {doc.data.kind === 'text' && (
-                      <>
-                        <button onClick={save}>
-                          <Save />
-                          保存<kbd>{shortcut('S')}</kbd>
-                        </button>
-                        <button onClick={() => ask('copy', parent(path))}>
-                          <Copy />
-                          另存副本
-                        </button>
-                      </>
-                    )}
-                    {folder?.rename && (
-                      <button onClick={() => ask('rename', parent(path), path)}>
-                        <Pencil />
-                        重命名
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        void navigate(path)
-                        refreshTree()
-                      }}
-                    >
-                      <RotateCw />
-                      重新读取
-                    </button>
-                    {folder?.reveal && (
-                      <button onClick={() => folder.reveal?.(path)}>
-                        <ArrowUpRight />
-                        {revealLabel}
-                      </button>
-                    )}
-                  </Menu>
-                )}
-              </div>
             </>
+          )}
+          {appearance.toggle}
+          {doc && (
+            <div className="pop">
+              <Tool label="更多操作" icon={Ellipsis} size={19} onClick={() => setMore(!more)} />
+              {more && (
+                <Menu className="right" close={() => setMore(false)}>
+                  {doc.data.kind === 'text' && (
+                    <>
+                      <button onClick={save}>
+                        <Save />
+                        保存<kbd>{shortcut('S')}</kbd>
+                      </button>
+                      <button onClick={() => ask('copy', parent(path))}>
+                        <Copy />
+                        另存副本
+                      </button>
+                    </>
+                  )}
+                  {folder?.rename && (
+                    <button onClick={() => ask('rename', parent(path), path)}>
+                      <Pencil />
+                      重命名
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      void navigate(path)
+                      refreshTree()
+                    }}
+                  >
+                    <RotateCw />
+                    重新读取
+                  </button>
+                  {folder?.reveal && (
+                    <button onClick={() => folder.reveal?.(path)}>
+                      <ArrowUpRight />
+                      {revealLabel}
+                    </button>
+                  )}
+                </Menu>
+              )}
+            </div>
           )}
         </div>
         {doc ? (
@@ -631,6 +639,7 @@ function App() {
       </main>
       {settings && folder && (
         <SettingsPage
+          appearance={appearance.section}
           section={settings}
           back={back}
           hidden={hidden}

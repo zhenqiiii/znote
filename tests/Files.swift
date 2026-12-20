@@ -43,7 +43,9 @@ import Foundation
         assert(original.lastFolder == a && original.automaticUpdates == false && original.windowFrame == "test frame")
         let originalPaths = try old.paths
         assert(originalPaths == [a,b])
-        assert(original.workspaceNames == nil)
+        assert(original.workspaceNames == nil && original.theme == nil)
+        try old.update { $0.apply(Settings(theme: "dark")) }
+        try old.update { $0.apply(Settings(theme: "unknown")) }
         try old.update { $0.apply(Settings(workspaceNames: [a: "论文精读", b: "实验记录"])) }
         _ = try old.remember(old.sample.path, sample: true, restoring: true)
         let offline = try old.settings.lastFolder
@@ -67,7 +69,12 @@ import Foundation
         let next = try fresh.migrate(legacy, [record])
         let newState = try fresh.state(a), newList = try fresh.paths
         assert(next.zoom == 90 && next.automaticUpdates == true && next.width == 309 && next.hidden == true)
-        assert(next.workspaceNames == [a: "论文精读", b: "实验记录"])
+        assert(next.workspaceNames == [a: "论文精读", b: "实验记录"] && next.theme == "dark")
+        for theme in ["light", "system"] {
+            try fresh.update { $0.apply(Settings(theme: theme)) }
+            let updated = try fresh.settings
+            assert(updated.theme == theme && updated.zoom == 90)
+        }
         try fresh.update { $0.apply(Settings(workspaceNames: [:])) }
         let cleared = try fresh.settings
         assert(cleared.workspaceNames == [:] && cleared.lastFolder == a)

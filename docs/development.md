@@ -35,7 +35,9 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 | `workspaces.json` | 用户添加的目录绝对路径，按添加顺序排列。示例笔记有独立入口。 |
 | `workspaces/<标识>.json` | 单个空间的路径、附件位置、文件排序、收藏和上次打开的文件。标识由空间路径的 UTF-8 字节计算 SHA-256 得到，同名目录各自独立。 |
 
-`settings.json` 中的 `workspaceNames` 按目录绝对路径记录自定义显示名。没有对应记录时，界面使用文件夹原名。切换空间和读写文件始终使用原路径。
+`settings.json` 中的 `theme` 对所有笔记空间生效。可选值为 `light`（浅色）、`dark`（深色）和 `system`（跟随系统）。旧配置没有这一项时，Znote 会跟随系统。切换外观不会改写 Markdown 中的颜色。
+
+`workspaceNames` 按目录绝对路径记录自定义显示名。没有对应记录时，界面使用文件夹原名。切换空间和读写文件始终使用原路径。
 
 首次启动先读取 Mac 的旧系统偏好或 Windows 的 `last-folder.txt` 和 `updates-disabled`。Windows 沿用原来的 `workspaces.json`。[界面启动代码](../src/preferences.ts) 再导入旧版网页存储中的偏好、收藏和上次打开的文件，包括当前没有挂载的空间。迁移只复制记录，只有系统文件夹选择器和原来的空间列表可以授权访问目录。
 
@@ -49,7 +51,7 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 
 ## 发布同一版本的两个桌面程序
 
-[GitHub Actions 发布流程](../.github/workflows/release.yml) 分别在 macOS 和 Windows 上构建和测试。Windows 还会运行 EXE 的临时副本，检查独立设置页和软件更新、替换正在运行的程序、编辑示例笔记并插入图片。退出后再核对保存结果和程序校验值。
+[GitHub Actions 发布流程](../.github/workflows/release.yml) 分别在 macOS 和 Windows 上构建和测试。Windows 还会运行 EXE 的临时副本，测试外观切换、软件更新、拖动文件、编辑示例笔记、插入图片和拖动缩放。退出后再核对保存结果和程序校验值。
 
 1. 更新 `package.json` 和 `package-lock.json` 中的版本号。
 2. 在[发布说明](../RELEASE.md)的第一行用 `# ` 加中文标题概括本次更新，其余内容作为发布正文。发布流程自动在标题前加上 Znote 和版本号。

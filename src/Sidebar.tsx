@@ -2,7 +2,6 @@ import { revealLabel, shortcut } from './platform'
 import { useEffect, useState, useRef, type MouseEvent, type RefObject } from 'react'
 import {
   ArrowUpRight,
-  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   Copy,
@@ -78,6 +77,7 @@ type Props = {
   openSettings: () => void
   refreshTree: () => void
   showUpdate?: () => void
+  collapsed: boolean
   collapse: () => void
   star: (path: string) => void
   stars: string[]
@@ -147,7 +147,6 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
       {items.map((item) => {
         const { path, dir: isDir } = item
         const expanded = tree.folders.has(path)
-        const Arrow = expanded ? ChevronDown : ChevronRight
         const Icon = expanded ? FolderOpen : FolderIcon
         return (
           <div key={path}>
@@ -168,7 +167,7 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
               >
                 {isDir ? (
                   <>
-                    <Arrow size={13} className="arrow" />
+                    <ChevronRight size={13} className="arrow" />
                     <Icon className="folder-icon" size={17} />
                   </>
                 ) : (
@@ -337,7 +336,7 @@ export function Sidebar(props: Props) {
   const item = context?.item
   const showRoot = dragging && parent(dragging.path)
   return (
-    <aside className={'sidebar' + (dragging ? ' moving' : '')}>
+    <aside className={'sidebar' + (dragging ? ' moving' : '')} inert={props.collapsed}>
       <div className="side-top" data-drag>
         <WorkspaceMenu
           folder={folder}
@@ -401,7 +400,8 @@ export function Sidebar(props: Props) {
               <div className="favorites">
                 <div className="section-title">
                   <button onClick={() => setShowStars(!showStars)} aria-expanded={showStars}>
-                    {showStars ? <ChevronDown /> : <ChevronRight />}收藏
+                    <ChevronRight className="arrow" />
+                    收藏
                   </button>
                 </div>
                 {showStars &&
@@ -423,7 +423,8 @@ export function Sidebar(props: Props) {
             )}
             <div className="section-title" data-drop-dir="">
               <button onClick={() => setShowFiles(!showFiles)} aria-expanded={showFiles}>
-                {showFiles ? <ChevronDown /> : <ChevronRight />}文件
+                <ChevronRight className="arrow" />
+                文件
               </button>
               <Tool
                 label={'新建笔记 (' + shortcut('N') + ')'}

@@ -49,7 +49,9 @@ static void TestMigration(string root)
     File.WriteAllText(disabled, "");
     var data = new AppData(dir);
     var prefs = data.Prepare();
-    Check(prefs.WorkspaceNames == null, "Old profiles must not require aliases.");
+    Check(prefs.WorkspaceNames == null && prefs.Theme == null, "Old profiles must not require aliases or a theme.");
+    data.Update(s => s.Apply(new(Theme: "dark")));
+    data.Update(s => s.Apply(new(Theme: "unknown")));
     data.Update(s => s.Apply(new(WorkspaceNames: new() { [a] = "实验记录", [b] = "论文精读" })));
     Check(prefs.AutomaticUpdates == false && prefs.LastFolder == b && File.ReadAllText(registry) == original, "v0.2.0 preferences.");
     data.Remember(data.Sample, true, true);
@@ -78,6 +80,12 @@ static void TestMigration(string root)
     Check(reopened.Paths.SequenceEqual([a]) && reopened.State(a).Stars!.Length == 0
         && reopened.State(a).Last == first.Last, "Overwrote a newer record.");
     Check(current.WorkspaceNames?[a] == "实验记录" && current.WorkspaceNames?[b] == "论文精读", "Workspace names lost.");
+    Check(current.Theme == "dark", "Theme lost on migration or overwritten by invalid value.");
+    foreach (var theme in new[] { "light", "system" })
+    {
+        reopened.Update(s => s.Apply(new(Theme: theme)));
+        Check(reopened.Preferences.Theme == theme && reopened.Preferences.Zoom == 90, "Theme not saved.");
+    }
     reopened.Update(s => s.Apply(new(WorkspaceNames: new())));
     Check(reopened.Preferences.WorkspaceNames?.Count == 0 && reopened.Preferences.LastFolder == a, "Reset lost path.");
     Check(reopened.State(a).Sort == "created-asc" && reopened.State(b).Sort == null, "Workspace order leaked.");

@@ -2,7 +2,10 @@ import { native } from './platform'
 import type { Folder } from './files'
 import type { AttachmentLocation } from './attachments'
 
+export type Theme = 'system' | 'light' | 'dark'
+
 type Preferences = {
+  theme?: Theme
   hidden?: boolean
   width?: number
   zoom?: number
@@ -30,12 +33,14 @@ function readLocal(key: string): unknown {
 }
 
 function localPreferences(): Preferences {
+  const theme = readLocal('theme')
   const hidden = readLocal('hidden')
   const width = readLocal('width')
   const zoom = readLocal('zoom')
   const checkedUpdates = readLocal('checkedUpdates')
   const names = readLocal('workspaceNames')
   const prefs: Preferences = {}
+  if (theme === 'light' || theme === 'dark' || theme === 'system') prefs.theme = theme
   if (typeof hidden === 'boolean') prefs.hidden = hidden
   if (typeof width === 'number' && width >= 205 && width <= 410) prefs.width = width
   if (typeof zoom === 'number' && Number.isInteger(zoom) && zoom >= 70 && zoom <= 180) prefs.zoom = zoom

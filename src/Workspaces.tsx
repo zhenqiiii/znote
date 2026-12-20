@@ -132,7 +132,7 @@ export function WorkspaceMenu({ folder, names, pick, reopen, forget, open, toggl
   }, [open])
   return (
     <div className="vault pop">
-      <button className="vault-btn" title={name} onClick={toggle}>
+      <button className="vault-btn" title={name} aria-expanded={open} onClick={toggle}>
         <Brand />
         <span className="name">{name}</span>
         <ChevronDown size={15} />

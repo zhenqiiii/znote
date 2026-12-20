@@ -21,6 +21,7 @@ import WebKit
         web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = self
         web.uiDelegate = self
+        web.underPageBackgroundColor = .windowBackgroundColor
         web.allowsBackForwardNavigationGestures = false
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1240, height: 840)
         let size = NSSize(width: min(1350, area.width * 0.925), height: min(920, area.height * 0.93))
@@ -35,10 +36,19 @@ import WebKit
         window.center()
         window.contentView = web
         window.delegate = self
+        applyTheme(try? data.settings.theme)
         web.loadFileURL(resources.appendingPathComponent("web/index.html"),
                         allowingReadAccessTo: resources.appendingPathComponent("web"))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func applyTheme(_ theme: String?) {
+        switch theme {
+        case "dark": window.appearance = NSAppearance(named: .darkAqua)
+        case "light": window.appearance = NSAppearance(named: .aqua)
+        default: window.appearance = nil
+        }
     }
 
     private func menu() {
@@ -135,6 +145,7 @@ import WebKit
             case "savePreferences":
                 let patch: Settings = try decode("prefs")
                 try data.update { $0.apply(patch) }
+                if let theme = patch.theme { applyTheme(theme) }
                 reply(true, nil)
             case "saveWorkspace":
                 let patch: WorkspaceState = try decode("state")

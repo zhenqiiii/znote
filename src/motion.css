@@ -1,0 +1,82 @@
+@keyframes checking {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes favorite {
+  50% {
+    transform: scale(1.18);
+  }
+}
+@keyframes change-theme {
+  from {
+    opacity: 0.4;
+    transform: rotate(-30deg) scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-out: cubic-bezier(0.2, 0.75, 0.3, 1);
+    --slide-duration: 180ms;
+    --slide: var(--slide-duration) var(--ease-out);
+  }
+  .sidebar {
+    transition:
+      margin-left var(--slide),
+      visibility 0s;
+  }
+  .outline {
+    transition:
+      margin-right var(--slide),
+      visibility 0s;
+  }
+  .sidebar[inert],
+  .outline[inert] {
+    transition-delay: 0s, var(--slide-duration);
+  }
+  .settings-switch span {
+    transition: background-color 150ms;
+  }
+  .settings-switch span:before,
+  .theme-picker:before {
+    transition: transform var(--slide);
+  }
+  .theme-picker label,
+  .workspace-action,
+  .tool[aria-pressed] {
+    transition:
+      color 100ms,
+      background-color 100ms,
+      opacity 100ms;
+  }
+  .arrow,
+  .vault-btn .lucide-chevron-down,
+  .tool .lucide-chevron-down {
+    transition: transform 140ms var(--ease-out);
+  }
+  .top .starred svg {
+    animation: favorite 180ms ease-out;
+  }
+  .theme-toggle svg {
+    animation: change-theme 150ms var(--ease-out);
+  }
+  /* Menus and the selection bar are measured on open. Keep hit targets stationary. */
+  .menu,
+  .formats[data-open],
+  dialog[open],
+  dialog[open]::backdrop,
+  .toast,
+  .settings-content,
+  .branch {
+    animation: appear 110ms ease-out;
+  }
+  .spin {
+    animation: checking 1.6s linear infinite;
+  }
+}

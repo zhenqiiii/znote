@@ -11,6 +11,7 @@ struct Settings: Codable {
     var zoom: Int?
     var checkedUpdates: Int64?
     var workspaceNames: [String: String]?
+    var theme: String?
 
     // The editor can change view preferences, but not the selected root or update policy.
     mutating func apply(_ other: Settings) {
@@ -19,6 +20,7 @@ struct Settings: Codable {
         if let value = other.zoom, (70...180).contains(value) { zoom = value }
         if let value = other.checkedUpdates, value >= 0 { checkedUpdates = value }
         if let value = other.workspaceNames { workspaceNames = value }
+        if let value = other.theme, ["system", "light", "dark"].contains(value) { theme = value }
     }
 }
 

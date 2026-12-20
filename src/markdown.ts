@@ -3,11 +3,11 @@ import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
-import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { resolveImage } from './files'
+import { fillImage, isSizedImage, noteImage } from './noteImage'
+import { paletteAttributes } from './noteColors'
 import type { LocalDoc } from './document'
 
 const palette = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]+\))$/i
@@ -46,7 +46,10 @@ function inlineHTML(tag: 'span' | 'mark') {
       style: { default: '', parseHTML: (el) => cleanStyle(el.getAttribute('style') || '') },
     }),
     parseHTML: () => [{ tag }],
-    renderHTML: ({ mark }) => [tag, { style: cleanStyle(mark.attrs.style) }, 0],
+    renderHTML: ({ mark }) => {
+      const style = cleanStyle(mark.attrs.style)
+      return [tag, { style, ...paletteAttributes(style) }, 0]
+    },
     renderMarkdown(node, h) {
       const css = cleanStyle(node.attrs?.style || '')
       return '<' + tag + (css ? ' style="' + css + '"' : '') + '>' + h.renderChildren(node) + '</' + tag + '>'
@@ -93,6 +96,7 @@ export function requiresPreview(text: string) {
     if (item.type === 'image' && /\s/.test(item.href)) unsupported = true
     if (item.type !== 'html') return
     const tag = item.raw.trim()
+    if (item.block && isSizedImage(tag)) return
     if (/^<br\s*\/?>$/i.test(tag)) return
     const close = /^<\/(span|mark|u)>$/i.exec(tag)
     if (close) {
@@ -109,21 +113,6 @@ export function requiresPreview(text: string) {
     stack.push(name)
   })
   return unsupported || stack.length > 0
-}
-
-export function fillImage(el: HTMLImageElement, src: string, doc: LocalDoc) {
-  el.alt ||= src
-  el.removeAttribute('src')
-  el.classList.add('missing')
-  el.title = src
-  void resolveImage(doc.folder, doc.path, src)
-    .then((uri) => {
-      if (uri) {
-        el.src = uri
-        el.classList.remove('missing')
-      }
-    })
-    .catch(() => {})
 }
 
 export function renderPreview(el: HTMLElement, doc: LocalDoc) {
@@ -173,12 +162,15 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc) {
       'input',
     ],
     ALLOWED_ATTR: ['style', 'src', 'href', 'alt', 'title', 'type', 'checked', 'start', 'colspan', 'rowspan'],
+    ADD_ATTR: (attribute, tag) => tag === 'img' && attribute === 'width',
     ALLOW_DATA_ATTR: false,
   })
   if (!fragment) throw new Error('无法预览这篇笔记，请切换到源码。')
-  fragment
-    .querySelectorAll('[style]')
-    .forEach((node) => node.setAttribute('style', cleanStyle(node.getAttribute('style') || '')))
+  fragment.querySelectorAll('[style]').forEach((node) => {
+    const style = cleanStyle(node.getAttribute('style') || '')
+    node.setAttribute('style', style)
+    for (const [key, value] of Object.entries(paletteAttributes(style))) node.setAttribute(key, value)
+  })
   fragment.querySelectorAll('input').forEach((el) => {
     el.type = 'checkbox'
     el.disabled = true
@@ -190,16 +182,6 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc) {
 export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: File) => void) {
   const { header, body } = splitNote(doc.text)
   const trailing = body.endsWith('\n') ? '\n' : ''
-  const photo = Image.extend({
-    addNodeView() {
-      return ({ node }) => {
-        const dom = document.createElement('img')
-        dom.alt = node.attrs.alt || ''
-        fillImage(dom, node.attrs.src || '', doc)
-        return { dom }
-      }
-    },
-  })
   return new Editor({
     element,
     extensions: [
@@ -212,7 +194,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       TaskList,
       TaskItem.configure({ nested: true, a11y: { checkboxLabel: (node) => '待办事项 ' + node.textContent } }),
       TableKit,
-      photo,
+      noteImage(doc),
       Placeholder.configure({
         placeholder: '开始写笔记…',
         showOnlyCurrent: false,

@@ -1,0 +1,142 @@
+:root {
+  color-scheme: light;
+  --canvas: #fff;
+  --quote-bg: #f4f6f5;
+  --side: #f6f7f6;
+  --panel: #fff;
+  --field: #fff;
+  --segment: #fff;
+  --soft: #f3f5f4;
+  --hover: #e9eeeb;
+  --pressed: #dee6e2;
+  --edge: #e5e9e6;
+  --line: #d9dfdc;
+  --ink: #202525;
+  --body: #232625;
+  --text: #414847;
+  --secondary: #596560;
+  --muted: #6b7571;
+  --icon: #828c88;
+  --folder-fill: #e3e7e6;
+  --accent: #157968;
+  --active: #106d5d;
+  --selected: #dcefe8;
+  --selection: #c7e8dd;
+  --drop: #edf5f1;
+  --highlight: #fff0af;
+  --switch-off: #969e9b;
+  --switch-on: #157968;
+  --error: #b23f35;
+  --error-bg: #fcedeb;
+  --warning: #884c20;
+  --warning-bg: #fff4e7;
+  --warning-button: #ffe4c9;
+  --backdrop: #16231f38;
+  --shadow: 0 7px 28px #14282417, 0 2px 4px #1428240a;
+  --toast: #293833;
+  --toast-ink: #fff;
+  --green: #399579;
+  --blue: #658fc3;
+  --purple: #9c80bc;
+  --red: #d7766d;
+  --amber: #b18649;
+  --syntax-keyword: #8048a7;
+  --syntax-string: #a3412e;
+  --syntax-name: #2c5db0;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #1b1d20;
+  --quote-bg: #141619;
+  --side: #16181b;
+  --panel: #26292d;
+  --field: #222529;
+  --segment: #373d42;
+  --soft: #272b2f;
+  --hover: #2e3338;
+  --pressed: #3b4247;
+  --edge: #32363a;
+  --line: #41474c;
+  --ink: #f0f2f2;
+  --body: #dfe3e5;
+  --text: #ced4d7;
+  --secondary: #b6bfc3;
+  --muted: #9ba6ac;
+  --icon: #959fa6;
+  --folder-fill: #353b41;
+  --accent: #70d5bb;
+  --active: #91e4ce;
+  --selected: #203f39;
+  --selection: #30594f;
+  --drop: #1d342f;
+  --highlight: #5e4b1c;
+  --switch-off: #596269;
+  --switch-on: #218572;
+  --error: #ff938c;
+  --error-bg: #4c2c30;
+  --warning: #ffd2a3;
+  --warning-bg: #392e23;
+  --warning-button: #503c28;
+  --backdrop: #05070985;
+  --shadow: 0 8px 30px #0005, 0 2px 5px #0003;
+  --toast: #e2ebe9;
+  --toast-ink: #182622;
+  --green: #66c3a5;
+  --blue: #88b6ef;
+  --purple: #bc9eeb;
+  --red: #ed928a;
+  --amber: #dcaf69;
+  --syntax-keyword: #ccabf7;
+  --syntax-string: #f4aa91;
+  --syntax-name: #92bcff;
+}
+
+/* Use the host's window colors until preferences have loaded. */
+:root:not([data-theme]) {
+  color-scheme: light dark;
+  background: Canvas;
+  color: CanvasText;
+}
+
+:root[data-theme='dark'] .vault-btn img {
+  filter: invert(1);
+}
+
+/* Override palette colors for display only. Keep user-defined HTML colors intact. */
+:root[data-theme='dark'] [data-ink='#cd493d'] {
+  color: #ff948b !important;
+}
+:root[data-theme='dark'] [data-ink='#cb6a1b'] {
+  color: #ffb36f !important;
+}
+:root[data-theme='dark'] [data-ink='#a58012'] {
+  color: #f1d268 !important;
+}
+:root[data-theme='dark'] [data-ink='#218575'] {
+  color: #70d5bb !important;
+}
+:root[data-theme='dark'] [data-ink='#316ec5'] {
+  color: #86bcff !important;
+}
+:root[data-theme='dark'] [data-ink='#8357b6'] {
+  color: #c8a6fc !important;
+}
+:root[data-theme='dark'] [data-highlight='#ffdcd9'] {
+  background-color: #582d32 !important;
+}
+:root[data-theme='dark'] [data-highlight='#ffe1c2'] {
+  background-color: #55391e !important;
+}
+:root[data-theme='dark'] [data-highlight='#ffefa7'] {
+  background-color: #5e4b1c !important;
+}
+:root[data-theme='dark'] [data-highlight='#cef0dc'] {
+  background-color: #214a39 !important;
+}
+:root[data-theme='dark'] [data-highlight='#d3e7ff'] {
+  background-color: #233e60 !important;
+}
+:root[data-theme='dark'] [data-highlight='#e7dbff'] {
+  background-color: #47345f !important;
+}

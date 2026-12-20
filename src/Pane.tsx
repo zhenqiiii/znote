@@ -1,6 +1,6 @@
 import { native, modifier, revealLabel } from './platform'
 import type { Editor } from '@tiptap/core'
-import { useLayoutEffect, useRef, useState, type MouseEvent, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type CSSProperties, type RefObject } from 'react'
 import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
 import { base, errorText, ext, isNote, relativePath } from './files'
 import { storeImage, type AttachmentLocation } from './attachments'
@@ -34,18 +34,27 @@ function formatSize(size: number) {
       : size + ' B'
 }
 
-function Outline({ area, close }: { area: HTMLDivElement | null; close: () => void }) {
+function Outline({
+  area,
+  open,
+  close,
+}: {
+  area: RefObject<HTMLDivElement | null>
+  open: boolean
+  close: () => void
+}) {
   const [headings, set] = useState<Element[]>([])
   useLayoutEffect(() => {
-    if (!area) return
-    const update = () => set([...area.querySelectorAll('h1,h2,h3,h4,h5,h6')])
+    const content = area.current
+    if (!open || !content) return
+    const update = () => set([...content.querySelectorAll('h1,h2,h3,h4,h5,h6')])
     update()
     const watch = new MutationObserver(update)
-    watch.observe(area, { childList: true, subtree: true, characterData: true })
+    watch.observe(content, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
-  }, [area])
+  }, [area, open])
   return (
-    <aside className="outline">
+    <aside className="outline" inert={!open}>
       <header>
         文档大纲
         <Tool label="收起大纲" icon={X} size={15} onClick={close} />
@@ -55,7 +64,12 @@ function Outline({ area, close }: { area: HTMLDivElement | null; close: () => vo
         <button
           key={i}
           style={{ paddingLeft: 8 + (Number(node.tagName[1]) - 1) * 12 }}
-          onClick={() => node.scrollIntoView({ block: 'start', behavior: 'smooth' })}
+          onClick={() =>
+            node.scrollIntoView({
+              block: 'start',
+              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+            })
+          }
         >
           {node.textContent || '空标题'}
         </button>
@@ -256,7 +270,7 @@ export function Pane({
             )}
           </div>
         )}
-        {outline && note && mode !== 'source' && <Outline area={area.current} close={closeOutline} />}
+        {note && mode !== 'source' && <Outline area={area} open={outline} close={closeOutline} />}
       </div>
       <footer className="status">
         <span>
