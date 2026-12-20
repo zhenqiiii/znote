@@ -17,14 +17,16 @@
 
 ## 下载与安装
 
-根据你的系统选择 Znote v0.3.1 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的系统选择 Znote v0.3.2 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统 | 下载 | 打开方式 |
 | --- | --- | --- |
-| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.3.1/Znote-v0.3.1-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.3.1/Znote-v0.3.1-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.3.2/Znote-v0.3.2-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.3.2/Znote-v0.3.2-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 本版未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
+
+**Mac 旧版（v0.2.0 至 v0.3.1）用户**请避开「重启并更新」按钮，以免窗口卡住。开启自动更新后，等新版显示「已就绪」，确认笔记已保存，按 `⌘Q` 退出，安装完成后再打开 Znote。
 
 **从 v0.1.x 升级**需要手动换一次程序。保存笔记，退出旧版后打开新版。原来的笔记无需转换。后续版本可以在应用内[自动更新](#自动更新)。
 
