@@ -228,6 +228,11 @@ internal sealed class MainWindow : Form
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 { throw new IOException("无法打开这个目录，请检查位置或访问权限。", e); }
             }
+            if (message.Action == "copyPath")
+            {
+                Clipboard.SetText(folder.Resolve(message.Path));
+                return true;
+            }
             if (message.Action == "reveal")
             {
                 var file = folder.Resolve(message.Path);

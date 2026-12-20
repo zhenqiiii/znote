@@ -198,6 +198,15 @@ import WebKit
                 guard let opened = folder, req["token"] as? String == token else {
                     throw NoteError("已切换文件夹，请重新打开文件。")
                 }
+                if action == "copyPath" {
+                    let target = try opened.resolve(req["path"] as? String ?? "")
+                    NSPasteboard.general.clearContents()
+                    guard NSPasteboard.general.setString(target.path, forType: .string) else {
+                        throw NoteError("无法复制路径，请重试。")
+                    }
+                    reply(true, nil)
+                    return
+                }
                 if action == "reveal" {
                     let target = try opened.resolve(req["path"] as? String ?? "")
                     NSWorkspace.shared.activateFileViewerSelecting([target])

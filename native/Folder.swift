@@ -30,6 +30,9 @@ struct Folder: Sendable {
     // Walk each existing component so a link in a repository cannot redirect an edit.
     func resolve(_ path: String, new: Bool = false) throws -> URL {
         var url = root
+        guard try fm.attributesOfItem(atPath: root.path)[.type] as? FileAttributeType == .typeDirectory else {
+            throw NoteError("笔记空间位置已改变，请重新打开。")
+        }
         if path.isEmpty && !new { return root }
         let parts = path.components(separatedBy: "/")
         for (i, part) in parts.enumerated() {
@@ -108,9 +111,26 @@ struct Folder: Sendable {
         return Folder.version(data)
     }
 
+    private func existingItem(_ path: String, directory: Bool, version: String?) throws -> URL {
+        guard !path.isEmpty else { throw NoteError("不能操作笔记空间的根目录。") }
+        let url = try resolve(path)
+        let attr = try fm.attributesOfItem(atPath: url.path)
+        guard attr[.type] as? FileAttributeType == (directory ? .typeDirectory : .typeRegular) else {
+            throw NoteError("文件类型已改变，请刷新目录后重试。")
+        }
+        if let version {
+            guard !directory, (attr[.size] as? Int ?? 0) <= Folder.textLimit,
+                  Folder.version(try Data(contentsOf: url)) == version else {
+                throw NoteError("文件已被其他程序修改，请重新读取后再操作。")
+            }
+        }
+        return url
+    }
+
     func perform(_ request: Payload) throws -> Any {
         let path = request["path"] as? String ?? ""
-        switch request["action"] as? String {
+        let action = request["action"] as? String
+        switch action {
         case "list":
             return try list(path, hidden: request["hidden"] as? Bool ?? false)
         case "read":
@@ -140,6 +160,26 @@ struct Folder: Sendable {
             let parent = (path as NSString).deletingLastPathComponent
             let to = try resolve(parent.isEmpty ? name : parent + "/" + name, new: true)
             try fm.moveItem(at: source, to: to)
+            return true
+        case "move", "duplicate", "trash":
+            guard let dir = request["dir"] as? Bool else { break }
+            let item = try existingItem(path, directory: dir, version: request["version"] as? String)
+            if action == "trash" {
+                do { try fm.trashItem(at: item, resultingItemURL: nil) }
+                catch { throw NoteError("无法移到废纸篓，请检查文件权限和磁盘是否支持废纸篓。") }
+                return true
+            }
+            guard let dest = request["destination"] as? String else { break }
+            let target = try resolve(dest, new: true)
+            if action == "duplicate" {
+                guard !dir else { break }
+                try fm.copyItem(at: item, to: target)
+            } else {
+                guard !dir || !dest.lowercased().hasPrefix(path.lowercased() + "/") else {
+                    throw NoteError("不能移到自己的子文件夹中。")
+                }
+                try fm.moveItem(at: item, to: target)
+            }
             return true
         default:
             break

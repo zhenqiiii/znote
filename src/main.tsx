@@ -1,4 +1,4 @@
-import { native, macHost, revealLabel, shortcut } from './platform'
+import { native, macHost, revealLabel, shortcut, trashName } from './platform'
 import { useEffect, useReducer, useRef, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -22,7 +22,21 @@ import {
   X,
 } from 'lucide-react'
 import { LocalDoc } from './document'
-import { base, errorText, example, isNote, join, openFolder, parent, type Folder } from './files'
+import {
+  base,
+  containsPath,
+  duplicatePath,
+  errorText,
+  example,
+  isNote,
+  join,
+  openFolder,
+  parent,
+  type Entry,
+  type FileAction,
+  type Folder,
+} from './files'
+import { FileDialog, type FilePrompt } from './FileDialog'
 import { requiresPreview } from './markdown'
 import { Pane } from './Pane'
 import { FileIcon, Sidebar } from './Sidebar'
@@ -68,6 +82,7 @@ function App() {
   const [width, setWidth] = useState(() => preference('width', 260))
   const [more, setMore] = useState(false)
   const [modal, dialog] = useState<Action>()
+  const [prompt, setPrompt] = useState<FilePrompt>()
   const [formError, invalid] = useState('')
   const [toast, message] = useState('')
   const [busy, setBusy] = useState(false)
@@ -126,6 +141,7 @@ function App() {
   async function navigate(p: string, index?: number, force = false) {
     if (!folder || !begin()) return
     try {
+      await doc?.uploads
       if (!force && doc?.dirty && !(await doc.flush())) return
       await load(folder, p)
       if (index != null) nav({ ...history, index })
@@ -149,6 +165,7 @@ function App() {
     const area = document.querySelector<HTMLElement>('.work')
     if (area) area.inert = true
     try {
+      await doc?.uploads
       if (doc?.dirty && !(await doc.flush())) return
       await flushPreferences()
       const root = action === 'workspace' ? await folder?.reopen?.(savedPath) : await openFolder(action)
@@ -193,6 +210,71 @@ function App() {
     dialog({ type, dir: dest, path: p })
   }
 
+  // Only rewrite paths on a component boundary: moving "周报" must leave "周报归档" alone.
+  async function updatePaths(root: Folder, source: string, destination?: string) {
+    const rewrite = (p: string) => {
+      if (!containsPath(source, p)) return p
+      return destination ? destination + p.slice(source.length) : ''
+    }
+    const paths = history.paths.map(rewrite).filter(Boolean)
+    const before = history.paths.slice(0, history.index).filter((p) => rewrite(p)).length
+    const next = rewrite(path)
+    const index = !paths.length ? -1 : next ? before : Math.max(0, before - 1)
+    nav({ paths, index })
+    changeStars(stars.map(rewrite).filter(Boolean))
+    selectDir(rewrite(dir))
+    if (path === next) return
+
+    setDoc(undefined)
+    setWorkspaceState(root, { last: '' })
+    const open = next || paths[index]
+    if (open) {
+      try {
+        await load(root, open)
+      } catch (e) {
+        notify(errorText(e))
+      }
+    }
+  }
+
+  async function manage(action: FileAction, item: Entry, destination?: string) {
+    if (!folder?.manage || !begin()) return
+    invalid('')
+    try {
+      if (action === 'copyPath') {
+        await folder.manage(action, item)
+        notify('已复制路径')
+        return
+      }
+      if (doc) {
+        await doc.uploads
+        if (containsPath(item.path, path) && doc.dirty && !(await doc.flush())) {
+          setPrompt(undefined)
+          notify('当前笔记保存失败，操作已取消。')
+          return
+        }
+      }
+      const version = item.path === path ? doc?.savedVersion : undefined
+      if (action === 'duplicate') {
+        const copy = await duplicatePath(folder, item.path)
+        await folder.manage(action, item, copy, version)
+        notify('已创建「' + base(copy) + '」')
+        refreshTree()
+        return
+      }
+      await folder.manage(action, item, destination, version)
+      setPrompt(undefined)
+      refreshTree()
+      notify(destination ? '已移动到「' + (parent(destination) || rootName) + '」' : '已移到' + trashName)
+      await updatePaths(folder, item.path, destination)
+    } catch (e) {
+      if (prompt) invalid(errorText(e))
+      else notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+
   async function submit(value: string, location?: string) {
     if (!folder || !modal || !begin()) return
     const { type, path: old } = modal
@@ -205,6 +287,7 @@ function App() {
         if (!/\.md$/i.test(name) && !(type === 'rename' && isNote(name))) name += '.md'
         if (name.toLowerCase() === '.md') throw new Error('请填写笔记名称。')
       }
+      await doc?.uploads
       if (type !== 'copy' && doc?.dirty && !(await doc.flush())) {
         dialog(undefined)
         return
@@ -216,15 +299,7 @@ function App() {
           return
         }
         await folder.rename(old, name)
-        const move = (p: string) => (p === old || p.startsWith(old + '/') ? dest + p.slice(old.length) : p)
-        changeStars(stars.map(move))
-        nav({ ...history, paths: history.paths.map(move) })
-        selectDir(move(dir))
-        if (doc && move(path) !== path) {
-          doc.path = move(path)
-          redraw()
-          await load(folder, doc.path)
-        }
+        await updatePaths(folder, old, dest)
       } else if (type === 'folder') {
         await folder.create(dest, { dir: true })
         selectDir(dest)
@@ -300,6 +375,7 @@ function App() {
       const area = document.querySelector<HTMLElement>('.work')
       if (area) area.inert = true
       try {
+        await doc?.uploads
         if (doc?.dirty && !(await doc.flush())) {
           back()
           return false
@@ -381,6 +457,12 @@ function App() {
           star={star}
           stars={stars}
           create={(dir, type, path) => ask(type, dir, path)}
+          manage={(action, item) => {
+            if (action === 'move' || action === 'trash') {
+              invalid('')
+              setPrompt({ action, item })
+            } else void manage(action, item)
+          }}
           search={search}
         />
       )}
@@ -571,6 +653,19 @@ function App() {
           <span>{toast}</span>
           <Tool label="关闭提示" icon={X} size={14} onClick={() => message('')} />
         </div>
+      )}
+      {prompt && folder && (
+        <FileDialog
+          {...prompt}
+          folder={folder}
+          rootName={rootName}
+          hidden={hidden}
+          busy={busy}
+          error={formError}
+          resetError={() => invalid('')}
+          close={() => setPrompt(undefined)}
+          confirm={(destination) => void manage(prompt.action, prompt.item, destination)}
+        />
       )}
       {modal && title && (
         <Modal title={title} close={() => dialog(undefined)}>

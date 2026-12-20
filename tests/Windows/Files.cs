@@ -131,6 +131,34 @@ static void TestUpdates(string data)
     Check(File.ReadAllText(target) == "original", "Incomplete rollback.");
 }
 
+static void TestFileActions(Folder folder)
+{
+    object Send(Request request) => folder.Perform(request with { Token = folder.Token });
+    const string copy = "附件 副本.bin";
+    Send(new(40, "duplicate", "unknown.bin", Destination: copy));
+    Check(File.ReadAllBytes(folder.Resolve(copy)).SequenceEqual(new byte[] {0, 255, 9}), "Binary copy changed.");
+    Reject(() => Send(new(41, "duplicate", "unknown.bin", Destination: copy)));
+    Reject(() => Send(new(42, "duplicate", "工作", Dir: true, Destination: "工作副本")));
+    Reject(() => Send(new(43, "move", copy, Destination: "工作/结果.md")));
+    Reject(() => Send(new(44, "move", "工作", Dir: true, Destination: "工作/子目录")));
+    Reject(() => Send(new(45, "move", copy, Destination: "../outside")));
+    Reject(() => Send(new(46, "trash", "", Dir: true)));
+    Reject(() => Send(new(47, "trash", "工作")));
+    Reject(() => Send(new(48, "trash", "工作/结果.md", Version:"stale")));
+    Reject(() => folder.Perform(new(49, "trash", copy, Token:"old")));
+    Send(new(50, "move", copy, Destination: "工作/" + copy));
+    Send(new(51, "move", "工作", Dir:true, Destination: "归档"));
+    Check(File.Exists(folder.Resolve("归档/" + copy)), "Moved directory lost its files.");
+    Check(new RecycleOnly().PreDeleteItem(0, 0) < 0, "Permanent deletion allowed.");
+    if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+    {
+        Send(new(52, "trash", "归档/" + copy));
+        Check(!File.Exists(Path.Combine(folder.Root, "归档", copy)), "Failed to recycle file.");
+        Send(new(53, "trash", "归档", Dir: true));
+        Check(!Directory.Exists(Path.Combine(folder.Root, "归档")), "Failed to recycle folder.");
+    }
+}
+
 var root = Directory.CreateTempSubdirectory("znote-");
 try
 {
@@ -179,7 +207,8 @@ try
         Reject(() => folder.Resolve("link/结果.md"));
     }
     Check(!root.EnumerateFiles("*.tmp",SearchOption.AllDirectories).Any(), "Temporary file left behind.");
-    Console.WriteLine("PASS: Windows file operations, Unicode, CRLF, conflicts, paths, images, hidden items.");
+    TestFileActions(folder);
+    Console.WriteLine("PASS: Windows file operations, Unicode, CRLF, conflicts, paths, move, recycle guards, images, hidden items.");
     TestWorkspaces(root.FullName);
     TestMigration(root.FullName);
     TestUpdates(root.FullName);

@@ -119,7 +119,6 @@ export function Pane({
 
   // The editor keeps its paste and drop handlers when attachment settings change.
   const location = useRef(attachments)
-  const uploads = useRef(Promise.resolve())
   useLayoutEffect(() => {
     location.current = attachments
   }, [attachments])
@@ -129,7 +128,7 @@ export function Pane({
     const destination = location.current
     if (!target) return
     // Reserve names in insertion order, including rapid clipboard pastes.
-    uploads.current = uploads.current
+    doc.uploads = doc.uploads
       .then(async () => {
         if (target.isDestroyed) return
         const image = await storeImage(doc.folder, path, destination, file)

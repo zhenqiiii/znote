@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
+  Copy,
+  CopyPlus,
   File,
   FileCode2,
   FileJson,
@@ -14,6 +16,7 @@ import {
   Folder as FolderIcon,
   FolderOpen,
   FolderPlus,
+  FolderInput,
   Image,
   MoreHorizontal,
   PanelLeft,
@@ -23,11 +26,22 @@ import {
   Settings2,
   Star,
   Table2,
+  Trash2,
   X,
   FileArchive,
   ArrowUpCircle,
 } from 'lucide-react'
-import { base, errorText, ext, isImage, isNote, parent, type Folder, type Entry } from './files'
+import {
+  base,
+  errorText,
+  ext,
+  isImage,
+  isNote,
+  parent,
+  type Folder,
+  type Entry,
+  type FileAction,
+} from './files'
 import { Menu, Tool } from './ui'
 import { WorkspaceMenu, type WorkspaceNames } from './Workspaces'
 import { FileOrderMenu, orderEntries, readOrder, type FileOrder } from './FileOrder'
@@ -67,6 +81,7 @@ type Props = {
   stars: string[]
   selectDir: (path: string) => void
   create: (dir: string, type: 'file' | 'folder' | 'rename', path?: string) => void
+  manage: (action: FileAction, item: Entry) => void
   search: RefObject<HTMLInputElement | null>
 }
 
@@ -129,6 +144,7 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
         return (
           <div key={path}>
             <div
+              onContextMenu={(e) => tree.context(e, item)}
               className={
                 'row' + (path === tree.active ? ' current' : isDir && tree.target === path ? ' target' : '')
               }
@@ -139,7 +155,6 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
                 aria-expanded={isDir ? expanded : undefined}
                 aria-current={path === tree.active ? 'page' : undefined}
                 onClick={() => (isDir ? tree.toggle(path) : tree.open(path))}
-                onContextMenu={(e) => tree.context(e, item)}
               >
                 {isDir ? (
                   <>
@@ -169,12 +184,14 @@ function Matches({
   query,
   hidden,
   choose,
+  context,
 }: {
   folder: Folder
   rootName: string
   query: string
   hidden: boolean
   choose: (p: string) => void
+  context: Tree['context']
 }) {
   const [results, setResults] = useState<string[]>([])
   const [done, setDone] = useState(false)
@@ -211,7 +228,12 @@ function Matches({
         {done ? (results.length === 100 ? '前 100 个结果' : results.length + ' 个结果') : '正在搜索…'}
       </small>
       {results.map((path) => (
-        <button key={path} title={path} onClick={() => choose(path)}>
+        <button
+          key={path}
+          title={path}
+          onClick={() => choose(path)}
+          onContextMenu={(e) => context(e, { path, dir: false })}
+        >
           <FileIcon path={path} />
           <div>
             <FileName path={path} />
@@ -338,6 +360,8 @@ export function Sidebar(props: Props) {
       >
         {query.trim() ? (
           <Matches
+            key={refresh}
+            context={tree.context}
             folder={folder}
             rootName={props.names.label(folder)}
             query={query}
@@ -446,11 +470,38 @@ export function Sidebar(props: Props) {
               重命名
             </button>
           )}
+          {folder.manage && (
+            <>
+              {!item.dir && (
+                <button onClick={() => props.manage('duplicate', item)}>
+                  <CopyPlus />
+                  创建副本
+                </button>
+              )}
+              <button onClick={() => props.manage('move', item)}>
+                <FolderInput />
+                移动到…
+              </button>
+              <button onClick={() => props.manage('copyPath', item)}>
+                <Copy />
+                复制路径
+              </button>
+            </>
+          )}
           {folder.reveal && (
             <button onClick={() => folder.reveal?.(item.path)}>
               <ArrowUpRight />
               {revealLabel}
             </button>
+          )}
+          {folder.manage && (
+            <>
+              <hr />
+              <button className="trash-item" onClick={() => props.manage('trash', item)}>
+                <Trash2 />
+                删除
+              </button>
+            </>
           )}
         </Menu>
       )}

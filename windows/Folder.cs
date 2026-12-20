@@ -8,7 +8,8 @@ namespace Znote;
 internal sealed record Request(int Id, string Action, string Path = "", string? Token = null,
     string? Version = null, string? Text = null, string? Image = null, string? Name = null,
     bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false, bool? Enabled = null,
-    Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null);
+    Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null,
+    string? Destination = null);
 
 internal sealed record Entry(string Path, bool Dir, long Modified, long Created);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
@@ -45,6 +46,8 @@ internal sealed class Folder
     // The shared editor always uses forward slashes, including on Windows.
     public string Resolve(string path, bool create = false)
     {
+        if (File.GetAttributes(Root).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("笔记空间位置已改变，请重新打开。");
         if (path == "" && !create) return Root;
         var parts = path.Split('/');
         var full = Root;
@@ -139,6 +142,18 @@ internal sealed class Folder
         return Version(bytes);
     }
 
+    private string ExistingItem(Request request)
+    {
+        if (string.IsNullOrEmpty(request.Path)) throw new IOException("不能操作笔记空间的根目录。");
+        var file = Resolve(request.Path);
+        if (File.GetAttributes(file).HasFlag(FileAttributes.Directory) != request.Dir)
+            throw new IOException("文件类型已改变，请刷新目录后重试。");
+        if (request.Version != null && (request.Dir || new FileInfo(file).Length > TextLimit
+            || Version(File.ReadAllBytes(file)) != request.Version))
+            throw new IOException("文件已被其他程序修改，请重新读取后再操作。");
+        return file;
+    }
+
     public object Perform(Request request)
     {
         if (request.Token != Token) throw new IOException("已切换文件夹，请重新打开文件。");
@@ -167,6 +182,23 @@ internal sealed class Folder
                 var target = Resolve(path[..(path.LastIndexOf('/') + 1)] + request.Name, true);
                 if (Directory.Exists(source)) Directory.Move(source, target);
                 else File.Move(source, target);
+                return true;
+            case "trash":
+                RecycleBin.Send(ExistingItem(request));
+                return true;
+            case "duplicate" when !request.Dir && request.Destination != null:
+                File.Copy(ExistingItem(request), Resolve(request.Destination, true));
+                return true;
+            case "move" when request.Destination != null:
+                var from = ExistingItem(request);
+                var to = Resolve(request.Destination, true);
+                if (request.Dir)
+                {
+                    if (request.Destination.StartsWith(path + "/", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("不能移到自己的子文件夹中。");
+                    Directory.Move(from, to);
+                }
+                else File.Move(from, to);
                 return true;
             default: throw new IOException("无法完成该文件操作。");
         }

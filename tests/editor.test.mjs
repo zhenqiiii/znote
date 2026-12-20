@@ -829,9 +829,32 @@ async function desktop(t, automatic = false) {
       if (action === 'forget') return (workspaces = workspaces.filter((p) => p !== path))
       if (action === 'list') return window.entries?.[path] ?? [{ path: '笔记.md', dir: false }]
       if (action === 'read') return { kind: 'text', content: '# 研究计划\n', version: '1', size: 15 }
+      if (action === 'copyPath') return true
+      if (['trash', 'move', 'duplicate'].includes(action)) {
+        if (window.failFileAction) throw Error('文件被占用')
+        const entries = window.entries
+        const inside = (p) => p === path || p.startsWith(path + '/')
+        const next = (p) => req.destination + p.slice(path.length)
+        const rows = Object.values(entries).flat()
+        const kept = action === 'duplicate' ? rows : rows.filter((e) => !inside(e.path))
+        const moved =
+          action === 'trash'
+            ? []
+            : rows.filter((e) => inside(e.path)).map((e) => ({ ...e, path: next(e.path) }))
+        window.entries = { '': [] }
+        for (const entry of [...kept, ...moved]) {
+          const dir = entry.path.split('/').slice(0, -1).join('/')
+          ;(window.entries[dir] ??= []).push(entry)
+          if (entry.dir) window.entries[entry.path] ??= []
+        }
+        return true
+      }
       if (action === 'write') {
         if (window.failSave) throw Error('文件已在外部修改')
-        if (window.entries) window.entries[''].find((e) => e.path === path).modified = Date.now()
+        if (window.entries)
+          Object.values(window.entries)
+            .flat()
+            .find((e) => e.path === path).modified = Date.now()
         return '2'
       }
       throw Error(action)
@@ -1255,4 +1278,137 @@ test('successful checks survive restart and run again the following day', async 
   await page.clock.fastForward(86400000)
   await page.locator('.update-ready').waitFor()
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'checkUpdate').length), 1)
+})
+
+async function fileMenu(t) {
+  const { page } = await desktop(t)
+  await page.evaluate(() => {
+    window.entries = {
+      '': [
+        { path: '笔记.md', dir: false },
+        { path: '笔记 副本.md', dir: false },
+        { path: '插图.png', dir: false },
+        { path: '资料', dir: true },
+        { path: '资料库', dir: true },
+      ],
+      资料: [{ path: '资料/文献.md', dir: false }],
+      资料库: [],
+    }
+  })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const file = (path) => page.locator('.root-files .file[title="' + path + '"]')
+  const right = (path) => file(path).click({ button: 'right' })
+  const choose = (name) => page.locator('.menu.fixed').getByRole('button', { name, exact: true }).click()
+  const calls = (action) => page.evaluate((action) => window.calls.filter((c) => c.action === action), action)
+  await button('刷新目录').click()
+  await file('资料库').waitFor()
+  return { page, button, file, right, choose, calls }
+}
+
+test('right-click trash can be cancelled and only clears the active note after a successful save and recycle', async (t) => {
+  const { page, button, file, right, choose, calls } = await fileMenu(t)
+  await right('笔记.md')
+  await choose('删除')
+  assert.equal(await page.locator('dialog .item-path').textContent(), 'research/笔记.md')
+  await page.keyboard.press('Escape')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal((await calls('trash')).length, 0)
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('最后一笔')
+  await page.locator('.favorites .file').click({ button: 'right' })
+  await choose('删除')
+  await button('移到废纸篓').click()
+  await file('笔记.md').waitFor({ state: 'detached' })
+  await page.locator('main .blank').waitFor()
+  assert.equal(await page.locator('.favorites .file').count(), 0)
+  const [request] = await calls('trash')
+  assert.equal(request.path, '笔记.md')
+  assert.equal(request.version, '2')
+  assert.ok((await calls('write'))[0].text.includes('最后一笔'))
+  const saved = (await calls('saveWorkspace')).map((r) => r.state)
+  assert.equal(saved.at(-1).last, '')
+  assert.ok(saved.some((s) => s.stars?.length === 0))
+  assert.ok(await file('笔记 副本.md').isVisible())
+})
+
+test('a save conflict or a failed recycle keeps the note, its unsaved text and the tree intact', async (t) => {
+  const { page, button, file, right, choose, calls } = await fileMenu(t)
+  await page.evaluate(() => {
+    window.failSave = true
+  })
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('保留修改')
+  await right('笔记.md')
+  await choose('删除')
+  await button('移到废纸篓').click()
+  await page.locator('.problem').waitFor()
+  assert.equal((await calls('trash')).length, 0)
+  assert.ok((await page.locator('.ProseMirror').innerText()).includes('保留修改'))
+  await page.evaluate(() => {
+    window.failSave = false
+    window.failFileAction = true
+  })
+  await right('笔记.md')
+  await choose('删除')
+  await button('移到废纸篓').click()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await page.getByRole('alert').textContent(), '文件被占用')
+  await button('取消').click()
+  assert.ok(await file('笔记.md').isVisible())
+  assert.equal(await page.locator('.current-crumb b').textContent(), '笔记.md')
+  assert.ok(await page.locator('.favorites .file').isVisible())
+})
+
+test('moving and trashing a whole branch updates favorites and history without touching similarly named folders', async (t) => {
+  const { page, button, file, right, choose, calls } = await fileMenu(t)
+  await file('资料').click()
+  await file('资料/文献.md').click()
+  await page.locator('.top [aria-label="收藏"]').click()
+  await right('资料')
+  await choose('移动到…')
+  await page.locator('dialog button[title="资料库"]').waitFor()
+  assert.equal(await page.locator('dialog button[title="资料"]').count(), 0)
+  assert.ok(await button('移到这里').isDisabled())
+  await page.locator('dialog button[title="资料库"]').click()
+  await button('移到这里').click()
+  const moved = '资料库/资料/文献.md'
+  await page.locator('.crumbs[title="' + moved + '"]').waitFor()
+  assert.equal((await calls('move'))[0].destination, '资料库/资料')
+  await page.locator('.favorites .file[title="' + moved + '"]').waitFor()
+  await page.locator('.top [aria-label^="后退"]').click()
+  await page.locator('.crumbs[title="笔记.md"]').waitFor()
+  await page.locator('.top [aria-label^="前进"]').click()
+  await page.locator('.crumbs[title="' + moved + '"]').waitFor()
+  await right('资料库/资料')
+  await choose('删除')
+  assert.match(await page.locator('dialog').textContent(), /所有内容/)
+  await button('移到废纸篓').click()
+  await page.locator('.crumbs[title="笔记.md"]').waitFor()
+  assert.equal((await calls('trash'))[0].dir, true)
+  assert.equal(await page.locator('.favorites .file').count(), 1)
+  assert.ok(await file('资料库').isVisible())
+  assert.ok(await page.locator('.top [aria-label^="前进"]').isDisabled())
+})
+
+test('copy path, unique file copies and deleting an attachment from search act on the right-clicked file', async (t) => {
+  const { page, button, file, right, choose, calls } = await fileMenu(t)
+  await right('笔记.md')
+  await choose('创建副本')
+  await file('笔记 副本 2.md').waitFor()
+  await file('插图.png').hover()
+  await button('操作 插图.png').click()
+  await choose('创建副本')
+  await file('插图 副本.png').waitFor()
+  const search = page.getByRole('textbox', { name: '搜索文件' })
+  await search.fill('插图.png')
+  const hit = page.locator('.matches button[title="插图.png"]')
+  await hit.click({ button: 'right' })
+  await choose('复制路径')
+  assert.equal((await calls('copyPath'))[0].path, '插图.png')
+  await hit.click({ button: 'right' })
+  await choose('删除')
+  await button('移到废纸篓').click()
+  await page.getByText('0 个结果', { exact: true }).waitFor()
+  assert.equal((await calls('trash'))[0].path, '插图.png')
+  assert.equal(await page.locator('.current-crumb b').textContent(), '笔记.md')
 })

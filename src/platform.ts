@@ -45,3 +45,4 @@ export const modifier = apple ? '⌘' : 'Ctrl'
 export const shortcut = (key: string) => (apple ? '⌘' : 'Ctrl+') + key
 export const redoKeys = apple ? '⇧ ⌘ Z' : 'Ctrl+Shift+Z'
 export const revealLabel = apple ? '在访达中显示' : '在文件资源管理器中显示'
+export const trashName = apple ? '废纸篓' : '回收站'

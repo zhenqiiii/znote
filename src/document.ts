@@ -13,6 +13,7 @@ export class LocalDoc {
   private newline = '\n'
   private timer?: number
   private pending?: Promise<boolean>
+  uploads = Promise.resolve()
 
   constructor(
     readonly folder: Folder,
@@ -34,6 +35,9 @@ export class LocalDoc {
   }
   get saving() {
     return !!this.pending
+  }
+  get savedVersion() {
+    return this.version || undefined
   }
   raw(text = this.text) {
     return this.prefix + text.replaceAll('\n', this.newline)

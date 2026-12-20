@@ -1078,6 +1078,14 @@ main[hidden] {
   height: 16px;
   color: #65716b;
 }
+.menu .trash-item,
+.menu .trash-item svg {
+  color: #b23f35;
+}
+.menu .trash-item:enabled:hover {
+  background: #fcedeb;
+  color: #a33129;
+}
 .menu button kbd,
 .menu button .tail {
   margin-left: auto;
@@ -1180,6 +1188,61 @@ button.primary:enabled:hover {
 button.danger {
   color: white;
   background: #b94c40;
+}
+button.danger:enabled:hover {
+  background: #a33129;
+  color: white;
+}
+dialog .item-path {
+  color: var(--ink);
+  font-weight: 500;
+  max-height: 4.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.destinations {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.destination-bar,
+.destination-list button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 5px 8px;
+  width: 100%;
+}
+.destination-bar {
+  background: var(--side);
+  border-radius: 9px 9px 0 0;
+  border-bottom: 1px solid var(--edge);
+}
+.destination-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.destination-bar small,
+.destination-list button svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.destination-list {
+  padding: 4px;
+  overflow: auto;
+  height: clamp(74px, 100vh - 330px, 190px);
+}
+.destination-list p {
+  text-align: center;
+  margin: 18px 6px;
+}
+.destination-list button svg:first-child {
+  color: #778682;
 }
 .toast {
   position: fixed;

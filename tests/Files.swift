@@ -108,6 +108,42 @@ import Foundation
         expectFailure("invalid tag") { _ = try parse(tag:"v0.10.0-rc") }
     }
 
+    static func fileActions(_ folder: Folder) throws {
+        let fm = FileManager.default
+        func apply(_ action: String, _ path: String, _ dest: String = "", dir: Bool = false) throws {
+            _ = try folder.perform(["action": action, "path": path, "destination": dest, "dir": dir])
+        }
+        let copy = "附件 副本.dat"
+        try apply("duplicate", "binary.dat", copy)
+        let bytes = try Data(contentsOf: folder.resolve(copy))
+        assert(bytes == Data([0, 1, 0, 255]))
+        expectFailure("overwrite copy") { try apply("duplicate", "binary.dat", copy) }
+        expectFailure("duplicate directory") { try apply("duplicate", "文档", "副本", dir: true) }
+        expectFailure("overwrite on move") { try apply("move", copy, "文档/保留.md") }
+        expectFailure("move into child") { try apply("move", "文档", "文档/里面", dir: true) }
+        expectFailure("outside root") { try apply("move", copy, "../outside") }
+        expectFailure("linked destination") { try apply("move", copy, "link/文件") }
+        expectFailure("linked source") { try apply("trash", "link/保留.md") }
+        expectFailure("workspace root") { try apply("trash", "", dir: true) }
+        expectFailure("directory in place of file") { try apply("trash", "文档") }
+        expectFailure("stale note") {
+            _ = try folder.perform(["action":"trash", "path":"文档/保留.md", "dir":false, "version":"old"])
+        }
+        try apply("create", "新目录", dir: true)
+        try apply("create", "新目录/内容.md")
+        try apply("move", copy, "新目录/" + copy)
+        try apply("move", "新目录", "归档", dir: true)
+        let moved = try Data(contentsOf: folder.resolve("归档/" + copy))
+        assert(moved == bytes)
+        // Only disposable runners should leave fixtures in the system Trash.
+        if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+            try apply("trash", "归档/" + copy)
+            assert(!fm.fileExists(atPath: folder.root.appendingPathComponent("归档/" + copy).path))
+            try apply("trash", "归档", dir: true)
+            assert(!fm.fileExists(atPath: folder.root.appendingPathComponent("归档").path))
+        }
+    }
+
     static func main() throws {
         let fm = FileManager.default
         let url = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -155,7 +191,8 @@ import Foundation
         let all = try folder.list("",hidden:true)
         assert(all.count == visible.count + 1)
         assert(!all.contains(where: { $0["path"] as? String == "link" && $0["dir"] as? Bool == true }))
-        print("PASS: local files, Unicode, BOM, CRLF, permissions, duplicates, conflicts, rename, links, binary, hidden")
+        try fileActions(folder)
+        print("PASS: local files, Unicode, BOM, CRLF, permissions, duplicates, conflicts, move, trash guards, links, binary, hidden")
         try workspaces(folder.root)
         try updates()
         print("PASS: Mac workspaces, release metadata, version order, download integrity")

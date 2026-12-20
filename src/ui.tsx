@@ -116,7 +116,17 @@ export function Menu({
   )
 }
 
-export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Modal({
+  title,
+  children,
+  close,
+  busy = false,
+}: {
+  title: string
+  children: ReactNode
+  close: () => void
+  busy?: boolean
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
@@ -132,15 +142,18 @@ export function Modal({ title, children, close }: { title: string; children: Rea
     <dialog
       aria-label={title}
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!busy) close()
+      }}
       onMouseDown={(e) => {
-        if (e.target === ref.current) close()
+        if (!busy && e.target === ref.current) close()
       }}
     >
       <section>
         <header>
           <h3>{title}</h3>
-          <Tool icon={X} label="关闭" onClick={close} />
+          <Tool icon={X} label="关闭" onClick={close} disabled={busy} />
         </header>
         {children}
       </section>

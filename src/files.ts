@@ -1,6 +1,7 @@
 import { native as host } from './platform'
 import type { WorkspaceState } from './preferences'
 export type Entry = { path: string; dir: boolean; modified?: number; created?: number }
+export type FileAction = 'trash' | 'move' | 'duplicate' | 'copyPath'
 export type FileData =
   | { kind: 'text'; content: string; version: string; size: number }
   | { kind: 'image'; content: string; size: number }
@@ -19,6 +20,7 @@ export type Folder = {
   write(path: string, text: string, version: string): Promise<string>
   create(path: string, data: { dir?: boolean; text?: string; image?: string }): Promise<void>
   rename?(path: string, name: string): Promise<void>
+  manage?(action: FileAction, item: Entry, destination?: string, version?: string): Promise<void>
   reveal?(path: string): Promise<void>
 }
 type NativeFolder = {
@@ -47,6 +49,19 @@ export const isNote = (path: string) => /\.(md|markdown|mdown)$/i.test(path)
 export const isImage = (path: string) => /\.(jpe?g|gif|png|bmp|webp|avif)$/i.test(path)
 export const example = '旅行手记/京都散步计划.md'
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+export const containsPath = (dir: string, path: string) => path === dir || path.startsWith(dir + '/')
+
+export async function duplicatePath(folder: Folder, path: string) {
+  const dir = parent(path)
+  const taken = new Set((await folder.list(dir, true)).map((e) => base(e.path).toLowerCase()))
+  const name = base(path)
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const suffix = dot > 0 ? name.slice(dot) : ''
+  let candidate = stem + ' 副本' + suffix
+  for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = stem + ' 副本 ' + n + suffix
+  return join(dir, candidate)
+}
 
 export function relativePath(note: string, href: string) {
   if (!href || /^(?:[a-z][\w+.-]*:|\/|#)/i.test(href)) return
@@ -92,6 +107,12 @@ function nativeFolder(root: NativeFolder): Folder {
     write: (path, text, version) => send('write', path, { text, version }),
     create: (path, data) => send('create', path, data),
     rename: (path, name) => send('rename', path, { name }),
+    manage: (action, item, destination, version) =>
+      send(action, item.path, {
+        dir: item.dir,
+        ...(destination && { destination }),
+        ...(version && { version }),
+      }),
     reveal: (path) => send('reveal', path),
   }
 }
