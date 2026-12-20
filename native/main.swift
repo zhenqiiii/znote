@@ -9,9 +9,9 @@ import WebKit
     private var closing = false
     private var ready = false
     private let disk = DispatchQueue(label: "app.znote.disk", qos: .userInitiated)
-    private let defaults = UserDefaults.standard
-    private let workspaces = Workspaces(defaults: .standard)
-    private let updates = MacUpdates()
+    private let data = AppData(directory: FileManager.default.urls(for: .applicationSupportDirectory,
+        in: .userDomainMask)[0].appendingPathComponent("Znote", isDirectory: true))
+    private lazy var updates = MacUpdates(data: data)
     private let resources = Bundle.main.resourceURL!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -33,7 +33,6 @@ import WebKit
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 740, height: 480)
         window.center()
-        window.setFrameAutosaveName("Main")
         window.contentView = web
         window.delegate = self
         web.loadFileURL(resources.appendingPathComponent("web/index.html"),
@@ -81,25 +80,27 @@ import WebKit
 
     private func sample() throws -> URL {
         let fm = FileManager.default
-        let data = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                              appropriateFor: nil, create: true).appendingPathComponent("Znote")
-        let to = data.appendingPathComponent("我的笔记")
+        let to = data.sample
         if !fm.fileExists(atPath: to.path) {
-            try fm.createDirectory(at: data, withIntermediateDirectories: true)
             try fm.copyItem(at: resources.appendingPathComponent("samples"), to: to)
         }
         return to
     }
 
-    private func activate(_ location: URL) throws -> Payload {
+    private func activate(_ location: URL, restoring: Bool = false) throws -> Payload {
         let opened = try Folder(location)
         _ = try opened.list("", hidden: false)
+        let isSample = opened.root.path == data.sample.resolvingSymlinksInPath().standardizedFileURL.path
+        let state = try payload(data.state(opened.root.path))
+        let paths = try data.remember(opened.root.path, sample: isSample, restoring: restoring)
         folder = opened
         token = UUID().uuidString
-        let isSample = opened.root.path == (try? sample().resolvingSymlinksInPath().standardizedFileURL.path)
-        workspaces.remember(opened.root.path, sample: isSample)
-        return ["name": opened.root.lastPathComponent, "id": opened.root.path, "workspaces": workspaces.paths,
+        return ["name": opened.root.lastPathComponent, "id": opened.root.path, "workspaces": paths, "state": state,
                 "token": token, "sample": isSample]
+    }
+
+    private func payload(_ value: some Encodable) throws -> Any {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     }
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -109,13 +110,34 @@ import WebKit
             reply(nil, "无法访问文件夹。")
             return
         }
+        func decode<T: Decodable>(_ key: String) throws -> T {
+            guard let value = req[key] else { throw NoteError("缺少配置数据。") }
+            return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: value))
+        }
         do {
             switch action {
+            case "preferences":
+                let prefs = try data.prepare()
+                if let frame = prefs.windowFrame { window.setFrame(from: frame) }
+                reply(try payload(prefs), nil)
+            case "migrate":
+                reply(try payload(data.migrate(decode("prefs"), decode("states"))), nil)
+            case "savePreferences":
+                let patch: Settings = try decode("prefs")
+                try data.update { $0.apply(patch) }
+                reply(true, nil)
+            case "saveWorkspace":
+                let patch: WorkspaceState = try decode("state")
+                guard req["token"] as? String == token, patch.path == folder?.root.path else {
+                    throw NoteError("已切换笔记空间。")
+                }
+                try data.saveState(patch)
+                reply(true, nil)
             case "updateInfo":
                 reply(["version": updates.current, "automatic": updates.enabled], nil)
             case "setUpdates":
                 guard let enabled = req["enabled"] as? Bool else { throw NoteError("请选择更新设置。") }
-                updates.setEnabled(enabled)
+                try updates.setEnabled(enabled)
                 reply(true, nil)
             case "checkUpdate", "downloadUpdate":
                 updates.request(action, reply: reply)
@@ -126,10 +148,10 @@ import WebKit
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             case "start":
                 ready = true
-                if let path = defaults.string(forKey: "folder"),
-                   let active = try? activate(URL(fileURLWithPath: path, isDirectory: true)) {
+                if let path = try data.settings.lastFolder, let target = try? data.resolve(path),
+                   let active = try? activate(target) {
                     reply(active, nil)
-                } else { reply(try activate(sample()), nil) }
+                } else { reply(try activate(sample(), restoring: true), nil) }
             case "sample":
                 reply(try activate(sample()), nil)
             case "workspace", "forget":
@@ -137,9 +159,9 @@ import WebKit
                     throw NoteError("已切换文件夹，请重新打开菜单。")
                 }
                 if action == "forget" {
-                    reply(workspaces.forget(path), nil)
+                    reply(try data.forget(path), nil)
                 } else {
-                    let target = try workspaces.resolve(path)
+                    let target = try data.resolve(path)
                     do { reply(try activate(target), nil) }
                     catch { throw NoteError("无法打开这个目录，请检查位置或访问权限。") }
                 }
@@ -234,6 +256,7 @@ import WebKit
     }
 
     private func finishUpdate(_ sender: NSApplication) {
+        try? data.update { $0.windowFrame = window.frameDescriptor }
         let restart = updates.restart
         do {
             guard let swap = try updates.installIfNeeded() else {

@@ -402,21 +402,61 @@ async function desktop(t, automatic = false) {
     window.calls = []
     window.latest = '0.3.0'
     localStorage.setItem('znote:last:' + id, JSON.stringify('笔记.md'))
+    localStorage.setItem('znote:stars:' + id, JSON.stringify(['笔记.md']))
+    localStorage.setItem('znote:stars:' + workspaces[1], '[]')
+    localStorage.setItem('znote:stars:' + workspaces[4], JSON.stringify(['Windows 笔记.md']))
+    localStorage.setItem('znote:last:/离线目录', JSON.stringify('离线.md'))
+    localStorage.setItem('znote:zoom', '120')
+    localStorage.setItem('znote:width', '205')
+    localStorage.setItem('znote:hidden', 'true')
+    localStorage.setItem('znote:last:/损坏的一项', '{')
+    const prefs = JSON.parse(sessionStorage.getItem('settings') || '{}')
+    const states = JSON.parse(sessionStorage.getItem('states') || '{}')
+    const write = () => {
+      sessionStorage.setItem('settings', JSON.stringify(prefs))
+      sessionStorage.setItem('states', JSON.stringify(states))
+    }
     const postMessage = async (req) => {
       window.calls.push(req)
       const { action, path } = req
-      if (action === 'updateInfo') return { version: '0.2.0', automatic }
+      if (action === 'preferences') return prefs
+      if (action === 'migrate') {
+        for (const record of req.states) states[record.path] = record
+        Object.assign(prefs, req.prefs, { storageVersion: 1 })
+        write()
+        return prefs
+      }
+      if (action === 'savePreferences') {
+        Object.assign(prefs, req.prefs)
+        write()
+        return true
+      }
+      if (action === 'updateInfo') return { version: '0.2.1', automatic }
       if (action === 'checkUpdate') return window.latest
       if (action === 'downloadUpdate' && window.hold) return new Promise((r) => (window.releaseDownload = r))
       if (action === 'setUpdates' || action === 'downloadUpdate' || action === 'installUpdate') return true
       if (action !== 'start' && req.token !== String(token)) throw Error('已切换文件夹')
+      if (action === 'saveWorkspace') {
+        if (window.holdWrites) await new Promise((r) => (window.resumeWrite = r))
+        if (req.state.path !== id) throw Error('保存到了错误的空间')
+        states[id] = { ...states[id], ...req.state }
+        write()
+        return true
+      }
       if (action === 'workspace') {
         if (path.includes('已移动')) throw Error('无法打开这个目录')
         id = path
         token++
       }
       if (action === 'start' || action === 'workspace') {
-        return { id, name: id.split(/[\\/]/).pop(), workspaces, token: String(token), sample: false }
+        return {
+          id,
+          name: id.split(/[\\/]/).pop(),
+          workspaces,
+          state: states[id],
+          token: String(token),
+          sample: false,
+        }
       }
       if (action === 'forget') return (workspaces = workspaces.filter((p) => p !== path))
       if (action === 'list') return [{ path: '笔记.md', dir: false }]
@@ -431,7 +471,6 @@ async function desktop(t, automatic = false) {
   }, automatic)
   await page.goto(origin)
   await page.locator('.ProseMirror h1').waitFor()
-  await page.evaluate(() => document.querySelector('.app').style.setProperty('--sidebar', '205px'))
   const menu = () => page.locator('.vault-btn').click()
   const updates = async () => {
     await page.getByRole('button', { name: '文件夹设置' }).click()
@@ -440,6 +479,51 @@ async function desktop(t, automatic = false) {
   }
   return { page, menu, updates }
 }
+
+test('desktop migrates every legacy space once before opening files and keeps new settings on restart', async (t) => {
+  const { page } = await desktop(t)
+  const { actions, records } = await page.evaluate(() => ({
+    actions: window.calls.map((c) => c.action),
+    records: window.calls.find((c) => c.action === 'migrate').states,
+  }))
+  assert.deepEqual(actions.slice(0, 2), ['preferences', 'migrate'])
+  assert.equal(records.find((r) => r.path === '/离线目录').last, '离线.md')
+  assert.deepEqual(records.find((r) => r.path === '/实验/research').stars, [])
+  assert.deepEqual(records.find((r) => r.path.startsWith('C:')).stars, ['Windows 笔记.md'])
+  assert.ok(await page.evaluate(() => window.calls.find((c) => c.action === 'list').hidden))
+  assert.equal(await page.locator('.app').evaluate((el) => el.style.getPropertyValue('--sidebar')), '205px')
+  await page.getByTitle('取消收藏').click()
+  await page.setViewportSize({ width: 1160, height: 720 })
+  await page.getByTitle('放大').click()
+  assert.equal(await page.evaluate(() => window.znoteClose()), true)
+  assert.equal(await page.evaluate(() => localStorage.getItem('znote:zoom')), '120')
+  await page.reload()
+  await page.locator('.paper h1').waitFor()
+  await page.getByTitle('收藏', { exact: true }).waitFor()
+  assert.equal(await page.getByTitle('恢复默认大小').textContent(), '130%')
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'migrate')), false)
+})
+
+test('a workspace switch waits for pending favorite changes', async (t) => {
+  const { page, menu } = await desktop(t)
+  await page.evaluate(async () => {
+    await window.znoteClose()
+    window.holdWrites = true
+  })
+  await page.getByTitle('取消收藏').click()
+  await page.waitForFunction(() => !!window.resumeWrite)
+  await menu()
+  await page.getByTitle('/实验/research').click()
+  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c.action === 'workspace'))))
+  await page.evaluate(() => {
+    window.holdWrites = false
+    window.resumeWrite()
+  })
+  await page.locator('.paper h1').waitFor({ state: 'detached' })
+  await menu()
+  await page.getByTitle('/论文/research').click()
+  await page.getByTitle('收藏', { exact: true }).waitFor()
+})
 
 test('workspaces fit, scroll, disambiguate names and switch back to the last note', async (t) => {
   const { page, menu } = await desktop(t)

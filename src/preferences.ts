@@ -1,0 +1,133 @@
+import { native } from './platform'
+import type { Folder } from './files'
+
+type Preferences = {
+  hidden?: boolean
+  width?: number
+  zoom?: number
+  checkedUpdates?: number
+}
+export type WorkspaceState = { stars?: string[]; last?: string }
+let settings: Preferences = {}
+let writes = Promise.resolve()
+
+function readLocal(key: string): unknown {
+  const raw = localStorage.getItem('znote:' + key)
+  if (raw === null) return
+  try {
+    return JSON.parse(raw)
+  } catch {
+    // One malformed legacy value must not prevent the other spaces being imported.
+    return
+  }
+}
+
+function localPreferences(): Preferences {
+  const hidden = readLocal('hidden')
+  const width = readLocal('width')
+  const zoom = readLocal('zoom')
+  const checkedUpdates = readLocal('checkedUpdates')
+  const prefs: Preferences = {}
+  if (typeof hidden === 'boolean') prefs.hidden = hidden
+  if (typeof width === 'number' && width >= 205 && width <= 410) prefs.width = width
+  if (typeof zoom === 'number' && Number.isInteger(zoom) && zoom >= 70 && zoom <= 180) prefs.zoom = zoom
+  if (typeof checkedUpdates === 'number' && Number.isSafeInteger(checkedUpdates) && checkedUpdates >= 0)
+    prefs.checkedUpdates = checkedUpdates
+  return prefs
+}
+
+function localState(path: string): WorkspaceState {
+  const stars = readLocal('stars:' + path)
+  const last = readLocal('last:' + path)
+  const state: WorkspaceState = {}
+  if (Array.isArray(stars)) state.stars = stars.filter((item) => typeof item === 'string')
+  if (typeof last === 'string') state.last = last
+  return state
+}
+
+// Import every workspace before opening any note. These IDs are metadata only,
+// never permissions to access the named directories.
+export async function initializePreferences() {
+  if (!native) {
+    try {
+      settings = localPreferences()
+    } catch {
+      settings = {}
+    }
+    return
+  }
+  const current = (await native.postMessage({ action: 'preferences' })) as Preferences & {
+    storageVersion?: number
+  }
+  if (current.storageVersion) {
+    settings = current
+    return
+  }
+  const paths = new Set<string>()
+  for (let i = 0; i < localStorage.length; i++) {
+    const match = /^znote:(?:stars|last):(.+)$/s.exec(localStorage.key(i) ?? '')
+    if (match) paths.add(match[1])
+  }
+  const states = Array.from(paths, (path) => ({ path, ...localState(path) }))
+  settings = (await native.postMessage({
+    action: 'migrate',
+    prefs: localPreferences(),
+    states,
+  })) as Preferences
+}
+
+export function preference<K extends keyof Preferences>(key: K, fallback: Required<Preferences>[K]) {
+  return settings[key] ?? fallback
+}
+
+export function workspaceState(folder: Folder): WorkspaceState {
+  if (native) return folder.state ?? {}
+  try {
+    return localState(folder.id)
+  } catch {
+    return {}
+  }
+}
+
+function save(request: Record<string, unknown>, patch: Preferences | WorkspaceState, suffix = '') {
+  if (native) {
+    const host = native
+    writes = writes
+      .then(async () => {
+        await host.postMessage(request)
+      })
+      .catch(() => {
+        window.dispatchEvent(new Event('znote:settingsError'))
+      })
+    return
+  }
+  try {
+    for (const [key, value] of Object.entries(patch)) {
+      localStorage.setItem('znote:' + key + suffix, JSON.stringify(value))
+    }
+  } catch {
+    // Browser preview also works with local storage disabled.
+  }
+}
+
+export function setPreferences(prefs: Preferences) {
+  Object.assign(settings, prefs)
+  save({ action: 'savePreferences', prefs }, prefs)
+}
+
+export function setWorkspaceState(folder: Folder, patch: WorkspaceState) {
+  save(
+    { action: 'saveWorkspace', token: folder.token, state: { path: folder.id, ...patch } },
+    patch,
+    ':' + folder.id,
+  )
+}
+
+// A pending write uses the current folder token. Wait for it before changing that token or quitting.
+export async function flushPreferences() {
+  let previous
+  do {
+    previous = writes
+    await previous
+  } while (previous !== writes)
+}

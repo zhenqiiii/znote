@@ -17,21 +17,72 @@ static void Reject(Action operation)
 
 static void TestWorkspaces(string data)
 {
-    var spaces = new Workspaces(data);
+    var spaces = new AppData(data);
+    spaces.Prepare();
     var paths = Enumerable.Range(1, 15).Select(i => Path.Combine(data, "项目" + i, "Notes")).ToArray();
     foreach (var path in paths) spaces.Remember(path, false);
-    var (id, _) = spaces.Remember(paths[3].ToUpperInvariant(), false);
+    var (id, _, _) = spaces.Remember(paths[3].ToUpperInvariant(), false);
     Check(id == paths[3], "Different spelling lost the workspace identity.");
     var sample = Path.Combine(data, "Example");
     spaces.Remember(sample, true);
-    var reopened = new Workspaces(data);
-    Check(reopened.Last == sample && reopened.Paths.SequenceEqual(paths), "Workspace list changed.");
+    var reopened = new AppData(data);
+    Check(reopened.Prepare().LastFolder == sample && reopened.Paths.SequenceEqual(paths), "Workspace list changed.");
     Check(reopened.Resolve(paths[0]) == paths[0], "First workspace lost.");
     Reject(() => reopened.Resolve(data));
     Directory.CreateDirectory(paths[0]);
     reopened.Forget(paths[0]);
     Check(Directory.Exists(paths[0]) && spaces.Paths.SequenceEqual(paths.Skip(1)), "Removed folder or lost list.");
     Reject(() => spaces.Resolve(paths[0]));
+}
+
+static void TestMigration(string root)
+{
+    var dir = Directory.CreateDirectory(Path.Combine(root, "upgrade")).FullName;
+    var a = Path.Combine(root, "实验", "笔记");
+    var b = Path.Combine(root, "课题", "笔记");
+    var registry = Path.Combine(dir, "workspaces.json");
+    var legacy = Path.Combine(dir, "last-folder.txt");
+    var disabled = Path.Combine(dir, "updates-disabled");
+    var original = JsonSerializer.Serialize(new[] { a,b });
+    File.WriteAllText(registry, original);
+    File.WriteAllText(legacy, b);
+    File.WriteAllText(disabled, "");
+    var data = new AppData(dir);
+    var prefs = data.Prepare();
+    Check(prefs.AutomaticUpdates == false && prefs.LastFolder == b && File.ReadAllText(registry) == original, "v0.2.0 preferences.");
+    data.Remember(data.Sample, true, true);
+    Check(data.Preferences.LastFolder == b, "Startup fallback overwrote the offline space.");
+    var first = new WorkspaceState(a, ["计划.md"], "报告.md");
+    var second = new WorkspaceState(b, [], "");
+    var old = new Settings(AutomaticUpdates: true, Hidden: true, Width: 305, Zoom: 120, CheckedUpdates: 1700000000000);
+    data.SaveState(first);
+    var migrated = data.Migrate(old, [new(a, Last:"旧值.md"), second]);
+    Check(migrated.AutomaticUpdates == false && migrated.StorageVersion == 1, "Migration ignored opt-out.");
+    Check(data.State(a).Last == first.Last && data.State(b).Stars!.Length == 0 && data.State(b).Last == "", "Partial migration.");
+    using var updates = new WindowsUpdates(data, false);
+    Check(!updates.Enabled, "Auto-update before opt-in.");
+    updates.SetEnabled(true);
+    data.SaveState(new(a, Stars: []));
+    data.Update(s => s.Apply(new(Zoom: 90)));
+    data.Remember(a, false);
+    data.Forget(b);
+    var reopened = new AppData(dir);
+    reopened.Prepare();
+    var current = reopened.Migrate(old, [first]);
+    Check(current.LastFolder == a && current.AutomaticUpdates == true && current.Zoom == 90 && current.Width == 305
+        && current.CheckedUpdates == 1700000000000 && current.Hidden == true, "Settings unexpectedly reverted.");
+    Check(reopened.Paths.SequenceEqual([a]) && reopened.State(a).Stars!.Length == 0
+        && reopened.State(a).Last == first.Last, "Overwrote a newer record.");
+    Check(File.ReadAllText(legacy) == b && File.Exists(disabled), "Modified old preference backups.");
+    File.WriteAllText(registry, "{");
+    Reject(() => reopened.Prepare());
+    Check(File.ReadAllText(registry) == "{", "Malformed registry overwritten.");
+    var v1 = Directory.CreateDirectory(Path.Combine(root, "v1")).FullName;
+    File.WriteAllText(Path.Combine(v1, "last-folder.txt"), a);
+    var older = new AppData(v1);
+    older.Prepare();
+    Check(older.Paths.SequenceEqual([a]), "v0.1 upgrade lost the original folder.");
+    Console.WriteLine("PASS: Windows v0.1/v0.2.0 migration, disabled updates, partial import, restart, corrupt registry.");
 }
 
 static void TestUpdates(string data)
@@ -56,10 +107,11 @@ static void TestUpdates(string data)
     release.Verify(new MemoryStream("abc"u8.ToArray()));
     Reject(() => release.Verify(new MemoryStream("abd"u8.ToArray())));
     Reject(() => release.Verify(new MemoryStream("a"u8.ToArray())));
-    using var updates = new WindowsUpdates(data, false);
+    var config = new AppData(data);
+    using var updates = new WindowsUpdates(config, false);
     Check(updates.Enabled, "Default updates off.");
     updates.SetEnabled(false);
-    using var restored = new WindowsUpdates(data, false);
+    using var restored = new WindowsUpdates(new AppData(data), false);
     Check(!restored.Enabled, "Failed to persist switch.");
     restored.SetEnabled(true);
     Check(updates.Enabled, "Failed to enable updates.");
@@ -112,6 +164,7 @@ try
     Check(!root.EnumerateFiles("*.tmp",SearchOption.AllDirectories).Any(), "Temporary file left behind.");
     Console.WriteLine("PASS: Windows file operations, Unicode, CRLF, conflicts, paths, images, hidden items.");
     TestWorkspaces(root.FullName);
+    TestMigration(root.FullName);
     TestUpdates(root.FullName);
     Console.WriteLine("PASS: Windows workspaces, updates, version order, download integrity, rollback.");
 }

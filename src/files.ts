@@ -1,4 +1,5 @@
 import { native as host } from './platform'
+import type { WorkspaceState } from './preferences'
 export type Entry = { path: string; dir: boolean }
 export type FileData =
   | { kind: 'text'; content: string; version: string; size: number }
@@ -8,6 +9,8 @@ export type Folder = {
   name: string
   id: string
   sample: boolean
+  token?: string
+  state?: WorkspaceState
   workspaces?: string[]
   reopen?(path: string): Promise<Folder>
   forget?(path: string): Promise<string[]>
@@ -18,7 +21,14 @@ export type Folder = {
   rename?(path: string, name: string): Promise<void>
   reveal?(path: string): Promise<void>
 }
-type NativeFolder = { name: string; id: string; sample: boolean; token: string; workspaces: string[] }
+type NativeFolder = {
+  name: string
+  id: string
+  sample: boolean
+  token: string
+  workspaces: string[]
+  state: WorkspaceState
+}
 type Directory = FileSystemDirectoryHandle
 declare global {
   interface Window {

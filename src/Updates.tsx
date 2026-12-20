@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, CheckCircle2, Download, LoaderCircle, RefreshCw, ShieldAlert } from 'lucide-react'
 import { native } from './platform'
+import { preference, setPreferences } from './preferences'
 import { errorText } from './files'
 import { Brand, Modal } from './ui'
 
@@ -9,22 +10,13 @@ type Phase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 're
 type Status = { phase: Phase; latest?: string; error?: string }
 const releases = 'https://github.com/zhenqiiii/znote/releases/latest'
 const day = 24 * 60 * 60 * 1000
-const key = 'znote:checkedUpdates'
-
-function lastCheck() {
-  try {
-    return Number(localStorage.getItem(key)) || 0
-  } catch {
-    return 0
-  }
-}
 
 export function useUpdates() {
   const [settings, setSettings] = useState<Settings>()
   const [open, show] = useState(false)
   const [changing, setChanging] = useState(false)
   const [status, setStatus] = useState<Status>({ phase: 'idle' })
-  const [checked, setChecked] = useState(lastCheck)
+  const [checked, setChecked] = useState(() => preference('checkedUpdates', 0))
   const sequence = useRef(0)
   const { phase, latest, error } = status
   const pending = phase === 'checking' || phase === 'downloading'
@@ -49,11 +41,7 @@ export function useUpdates() {
   function rememberTime() {
     const now = Date.now()
     setChecked(now)
-    try {
-      localStorage.setItem(key, String(now))
-    } catch {
-      // Retain the in-memory check time if web storage is unavailable.
-    }
+    setPreferences({ checkedUpdates: now })
   }
 
   async function download(version: string) {

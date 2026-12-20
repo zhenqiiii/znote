@@ -26,10 +26,11 @@ internal sealed class MainWindow : Form
     private readonly WebView2 web = new() { Dock = DockStyle.Fill };
     private readonly SemaphoreSlim disk = new(1, 1);
     private readonly string data;
-    private readonly Workspaces workspaces;
+    private readonly AppData config;
     private readonly WindowsUpdates updates;
     private readonly bool testing;
     private Folder? current;
+    private string? currentId;
     private bool ready, closed;
     private TaskCompletionSource<bool>? pendingClose;
     public int ExitCode { get; private set; }
@@ -39,8 +40,8 @@ internal sealed class MainWindow : Form
         this.testing = testing;
         data = testing ? Directory.CreateTempSubdirectory("znote-check-").FullName
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Znote");
-        workspaces = new Workspaces(data);
-        updates = new WindowsUpdates(data, testing);
+        config = new AppData(data);
+        updates = new WindowsUpdates(config, testing);
         Text = "Znote";
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         MinimumSize = new Size(760, 520);
@@ -96,6 +97,7 @@ internal sealed class MainWindow : Form
             };
             core.WebMessageReceived += Receive;
             core.DocumentTitleChanged += (_, _) => Text = core.DocumentTitle;
+            if (testing) await SeedLegacySettings(core);
             core.Navigate(Home);
             if (testing) await SelfTest(core);
         }
@@ -115,7 +117,7 @@ internal sealed class MainWindow : Form
         }
     }
 
-    private string SamplePath => Path.Combine(data, "我的笔记");
+    private string SamplePath => config.Sample;
 
     private void SeedNotes()
     {
@@ -140,7 +142,11 @@ internal sealed class MainWindow : Form
         Folder? folder = null;
         if (restore)
         {
-            try { if (workspaces.Last is string last) folder = new Folder(last); }
+            try
+            {
+                if (config.Preferences.LastFolder is string last && !string.Equals(last, SamplePath, StringComparison.OrdinalIgnoreCase))
+                    folder = new Folder(config.Resolve(last));
+            }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
@@ -151,10 +157,11 @@ internal sealed class MainWindow : Form
             folder = new Folder(SamplePath);
         }
         var sample = string.Equals(folder.Root, SamplePath, StringComparison.OrdinalIgnoreCase);
-        var (id, paths) = workspaces.Remember(folder.Root, sample);
+        var (id, paths, state) = config.Remember(folder.Root, sample, restore);
         current = folder;
+        currentId = id;
         return new { name = new DirectoryInfo(id).Name, id, token = folder.Token,
-            sample, workspaces = paths };
+            sample, workspaces = paths, state };
     }
 
     private async Task<object?> Dispatch(Request message)
@@ -192,6 +199,14 @@ internal sealed class MainWindow : Form
         await disk.WaitAsync();
         try
         {
+            if (message.Action == "preferences") return await Task.Run(config.Prepare);
+            if (message.Action == "migrate" && message.Prefs != null && message.States != null)
+                return await Task.Run(() => config.Migrate(message.Prefs, message.States));
+            if (message.Action == "savePreferences" && message.Prefs != null)
+            {
+                await Task.Run(() => config.Update(s => s.Apply(message.Prefs)));
+                return true;
+            }
             if (message.Action is "start" or "pick" or "sample")
             {
                 var result = await Task.Run(() => Activate(selected, message.Action == "start"));
@@ -200,10 +215,15 @@ internal sealed class MainWindow : Form
             }
             var folder = current ?? throw new IOException("请先打开文件夹。");
             if (message.Token != folder.Token) throw new IOException("已切换文件夹。");
-            if (message.Action == "forget") return workspaces.Forget(message.Path);
+            if (message.Action == "saveWorkspace" && message.State is { } state && state.Path == currentId)
+            {
+                await Task.Run(() => config.SaveState(state));
+                return true;
+            }
+            if (message.Action == "forget") return config.Forget(message.Path);
             if (message.Action == "workspace")
             {
-                var path = workspaces.Resolve(message.Path);
+                var path = config.Resolve(message.Path);
                 try { return await Task.Run(() => Activate(path, false)); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 { throw new IOException("无法打开这个目录，请检查位置或访问权限。", e); }
@@ -276,6 +296,21 @@ internal sealed class MainWindow : Form
         if (closed) BeginInvoke(Close);
     }
 
+    // Only the disposable --self-test profile receives this v0.2.0 fixture.
+    private async Task SeedLegacySettings(CoreWebView2 core)
+    {
+        File.WriteAllText(Path.Combine(data, "updates-disabled"), "");
+        File.WriteAllText(Path.Combine(data, "last-folder.txt"), SamplePath);
+        var offline = Path.Combine(data, "离线空间");
+        File.WriteAllText(Path.Combine(data, "workspaces.json"), JsonSerializer.Serialize(new[] { offline }));
+        await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
+            localStorage.setItem('znote:zoom', '120');
+            localStorage.setItem('znote:checkedUpdates', '1700000000000');
+            localStorage.setItem('znote:stars:' + {{JsonSerializer.Serialize(SamplePath)}}, '[]');
+            localStorage.setItem('znote:last:' + {{JsonSerializer.Serialize(offline)}}, JSON.stringify('测试.md'));
+            """);
+    }
+
     // Run the published executable on a Windows runner with an isolated data directory.
     private async Task SelfTest(CoreWebView2 core)
     {
@@ -289,6 +324,11 @@ internal sealed class MainWindow : Form
                   && document.querySelector('.row.current') !== null
                 """);
             if (ok != "true") continue;
+            var settingsOnDisk = config.Preferences;
+            if (settingsOnDisk is not { StorageVersion: 1, AutomaticUpdates: false, Zoom: 120, CheckedUpdates: 1700000000000 }
+                || config.State(SamplePath).Stars is not [] || config.State(config.Paths.Single()).Last != "测试.md"
+                || await core.ExecuteScriptAsync("document.querySelector('.work')?.style.getPropertyValue('--scale')") != "\"1.2\"")
+                throw new IOException("旧版设置或空间记录迁移失败。");
             await core.ExecuteScriptAsync("""
                 document.querySelector('.side-bottom [aria-label="文件夹设置"]').click()
                 """);

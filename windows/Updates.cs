@@ -46,22 +46,20 @@ internal sealed record WindowsRelease(string Version, Uri Url, long Size, string
     }
 }
 
-internal sealed class WindowsUpdates(string data, bool testing) : IDisposable
+internal sealed class WindowsUpdates(AppData config, bool testing) : IDisposable
 {
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-    private readonly string disabled = Path.Combine(data, "updates-disabled");
     private CancellationTokenSource? operation;
     private WindowsRelease? candidate;
     private FileStream? download;
     public string Current { get; } = typeof(WindowsUpdates).Assembly.GetName().Version!.ToString(3);
-    public bool Enabled => !testing && !File.Exists(disabled);
+    public bool Enabled => !testing && config.Preferences.AutomaticUpdates == true;
     public bool Ready => download != null;
     public bool Restart { get; set; }
 
     public void SetEnabled(bool enabled)
     {
-        if (enabled) File.Delete(disabled);
-        else File.WriteAllText(disabled, "");
+        config.Update(s => s with { AutomaticUpdates = enabled });
         Dispose();
         candidate = null;
         Restart = false;
@@ -123,7 +121,7 @@ internal sealed class WindowsUpdates(string data, bool testing) : IDisposable
                 return candidate?.Version ?? "";
             }
             var release = candidate ?? throw new IOException("请重新检查更新。");
-            var temp = Path.Combine(data, "update-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var temp = Path.Combine(config.Root, "update-" + Guid.NewGuid().ToString("N") + ".tmp");
             var file = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
                 65536, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
             try
@@ -205,7 +203,7 @@ internal sealed class WindowsUpdates(string data, bool testing) : IDisposable
         var target = Environment.ProcessPath!;
         if (!testing || Path.GetFileName(target) != "Znote-UpdateTest.exe") return;
         // The Windows runner starts a disposable copy and checks both files after exit.
-        using var copy = new FileStream(Path.Combine(data, "test.tmp"), FileMode.CreateNew,
+        using var copy = new FileStream(Path.Combine(config.Root, "test.tmp"), FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose);
         using (var source = File.OpenRead(target)) source.CopyTo(copy);
         copy.Position = 0;

@@ -25,9 +25,21 @@ macOS 和 Windows 共用 [`src/`](../src/) 中的界面、Markdown 编辑器和�
 
 在仓库根目录的 `release/` 中查看打包结果。两个应用都用 [`assets/Znote.png`](../assets/Znote.png) 生成图标。应用和下载文件名共用 [`package.json`](../package.json) 中的版本号。
 
-## 笔记空间和更新
+## 配置与笔记空间
 
-桌面版按添加顺序保存用户选过的文件夹。Mac 使用系统偏好设置中的 `workspaces`，Windows 使用 `%LOCALAPPDATA%\Znote\workspaces.json`。切换空间前先保存当前笔记。程序只允许从已登记的路径切换，新增空间需要经过系统文件夹选择器。示例笔记有独立入口。
+Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDATA%\Znote\`。两端的 [Swift](../native/AppData.swift) 和 [C#](../windows/AppData.cs) 代码使用相同的 JSON 结构。
+
+| 文件 | 保存内容 |
+| --- | --- |
+| `settings.json` | 配置格式版本、上次打开的空间、自动更新开关和检查时间、侧栏宽度、缩放、隐藏文件选项。Mac 还会保存窗口位置。 |
+| `workspaces.json` | 用户添加的目录绝对路径，按添加顺序排列。示例笔记有独立入口。 |
+| `workspaces/<标识>.json` | 单个空间的路径、收藏和上次打开的文件。标识由空间路径的 UTF-8 字节计算 SHA-256 得到，同名目录各自独立。 |
+
+首次启动先读取 Mac 的旧系统偏好或 Windows 的 `last-folder.txt` 和 `updates-disabled`。Windows 沿用原来的 `workspaces.json`。[界面启动代码](../src/preferences.ts) 再导入旧版网页存储中的偏好、收藏和上次打开的文件，包括当前没有挂载的空间。迁移只复制记录，只有系统文件夹选择器和原来的空间列表可以授权访问目录。
+
+所有记录写入成功后，程序在 `settings.json` 中写入 `storageVersion: 1`。迁移中断后，程序下次启动会补齐尚未写入的记录。切换空间或退出之前，界面会等待笔记和配置写入完成。测试时使用独立的临时目录，运行 `npm test` 和 `npm run test:win` 可检查迁移、重复启动和损坏文件保护。
+
+## 自动更新
 
 两端使用 [GitHub 最新正式版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)，只接受本仓库中版本更高的正式版。请保留 `v主版本.次版本.修订号` 标签和两个文件名格式。例如 `v0.2.0` 对应 `Znote-v0.2.0-macOS-universal.zip` 和 `Znote-v0.2.0-Windows-x64.exe`。
 

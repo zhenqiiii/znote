@@ -132,16 +132,17 @@ enum UpdateNetwork {
 @MainActor
 final class MacUpdates {
     let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-    private let defaults = UserDefaults.standard
+    private let data: AppData
+    init(data: AppData) { self.data = data }
     private var operation: Task<Void, Never>?
     private var candidate: MacRelease?
     private var archive: Data?
-    var enabled: Bool { defaults.object(forKey: "automaticUpdates") as? Bool ?? true }
+    var enabled: Bool { (try? data.settings.automaticUpdates) ?? false }
     var ready: Bool { archive != nil }
     var restart = false
 
-    func setEnabled(_ enabled: Bool) {
-        defaults.set(enabled, forKey: "automaticUpdates")
+    func setEnabled(_ enabled: Bool) throws {
+        try data.update { $0.automaticUpdates = enabled }
         operation?.cancel()
         candidate = nil
         archive = nil

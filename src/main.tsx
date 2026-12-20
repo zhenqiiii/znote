@@ -28,26 +28,19 @@ import { Pane } from './Pane'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
 import { useUpdates } from './Updates'
+import {
+  flushPreferences,
+  initializePreferences,
+  preference,
+  setPreferences,
+  setWorkspaceState,
+  workspaceState,
+} from './preferences'
 import './style.css'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
 type History = { paths: string[]; index: number }
 const initial: History = { paths: [], index: -1 }
-
-function get<T>(key: string, fallback: T): T {
-  try {
-    return JSON.parse(localStorage.getItem('znote:' + key) || 'null') ?? fallback
-  } catch {
-    return fallback
-  }
-}
-function put(key: string, value: unknown) {
-  try {
-    localStorage.setItem('znote:' + key, JSON.stringify(value))
-  } catch {
-    /* private browser */
-  }
-}
 
 function App() {
   const updates = useUpdates()
@@ -60,9 +53,9 @@ function App() {
   const [refresh, refreshTree] = useReducer((v) => v + 1, 0)
   const [collapsed, collapse] = useState(false)
   const [outline, showOutline] = useState(false)
-  const [hidden, setHidden] = useState(get('hidden', false))
-  const [zoom, setZoom] = useState<number>(get('zoom', 100))
-  const [width, setWidth] = useState<number>(get('width', 260))
+  const [hidden, setHidden] = useState(() => preference('hidden', false))
+  const [zoom, setZoom] = useState(() => preference('zoom', 100))
+  const [width, setWidth] = useState(() => preference('width', 260))
   const [more, setMore] = useState(false)
   const [modal, dialog] = useState<Action>()
   const [formError, invalid] = useState('')
@@ -92,7 +85,7 @@ function App() {
   }
   const changeStars = (paths: string[]) => {
     setStars(paths)
-    put('stars:' + folder?.id, paths)
+    if (folder) setWorkspaceState(folder, { stars: paths })
   }
   const star = (p: string) =>
     changeStars(stars.includes(p) ? stars.filter((item) => item !== p) : [...stars, p])
@@ -109,7 +102,7 @@ function App() {
     }
     setDoc(next)
     selectDir('')
-    put('last:' + root.id, p)
+    setWorkspaceState(root, { last: p })
     document.title = base(p) + ' · Znote'
   }
 
@@ -140,6 +133,7 @@ function App() {
     if (area) area.inert = true
     try {
       if (doc?.dirty && !(await doc.flush())) return
+      await flushPreferences()
       const root = action === 'workspace' ? await folder?.reopen?.(savedPath) : await openFolder(action)
       if (!root) return
       setFolder(root)
@@ -147,15 +141,16 @@ function App() {
       selectDir('')
       nav(initial)
       collapse(false)
-      setStars(get('stars:' + root.id, root.sample ? ['工作记录/每周计划.md', '读书笔记/阅读清单.md'] : []))
+      const state = workspaceState(root)
+      setStars(state.stars ?? (root.sample ? ['工作记录/每周计划.md', '读书笔记/阅读清单.md'] : []))
       document.title = root.name + ' · Znote'
-      const last = get('last:' + root.id, root.sample ? example : '')
+      const last = state.last ?? (root.sample ? example : '')
       if (last) {
         try {
           await load(root, last)
           nav({ paths: [last], index: 0 })
         } catch {
-          put('last:' + root.id, '')
+          // The previous file may be on a temporarily unavailable drive.
         }
       }
     } catch (e) {
@@ -210,7 +205,6 @@ function App() {
         selectDir(move(dir))
         if (doc && move(path) !== path) {
           doc.path = move(path)
-          put('last:' + folder.id, doc.path)
           redraw()
           await load(folder, doc.path)
         }
@@ -236,7 +230,10 @@ function App() {
     if (doc && doc.data.kind === 'text' && (await doc.flush())) notify('已保存到本地')
   }
   useEffect(() => {
+    const warn = () => notify('无法保存应用设置，请检查数据目录是否可写。')
+    window.addEventListener('znote:settingsError', warn)
     void activate('start')
+    return () => window.removeEventListener('znote:settingsError', warn)
   }, [])
   useEffect(() => {
     const command = (key: string) => {
@@ -271,7 +268,9 @@ function App() {
       const area = document.querySelector<HTMLElement>('.work')
       if (area) area.inert = true
       try {
-        return doc?.dirty ? await doc.flush() : true
+        if (doc?.dirty && !(await doc.flush())) return false
+        await flushPreferences()
+        return true
       } finally {
         if (area) area.inert = false
       }
@@ -305,7 +304,7 @@ function App() {
   }
   const zoomTo = (n: number) => {
     setZoom(n)
-    put('zoom', n)
+    setPreferences({ zoom: n })
   }
   const title =
     modal &&
@@ -348,7 +347,7 @@ function App() {
           star={star}
           stars={stars}
           toggleHidden={() => {
-            put('hidden', !hidden)
+            setPreferences({ hidden: !hidden })
             setHidden(!hidden)
           }}
           create={(dir, type, path) => ask(type, dir, path)}
@@ -360,14 +359,14 @@ function App() {
           className="resize"
           onDoubleClick={() => {
             setWidth(260)
-            put('width', 260)
+            setPreferences({ width: 260 })
           }}
           onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
           onPointerMove={(e) => {
             if (e.currentTarget.hasPointerCapture(e.pointerId))
               setWidth(Math.max(205, Math.min(e.clientX, 410, window.innerWidth * 0.42)))
           }}
-          onPointerUp={() => put('width', width)}
+          onPointerUp={() => setPreferences({ width })}
         />
       )}
       <main>
@@ -590,4 +589,22 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+async function start() {
+  try {
+    await initializePreferences()
+    root.render(<App />)
+  } catch (error) {
+    root.render(
+      <main className="app blank">
+        <h2>无法载入应用配置</h2>
+        <p>{errorText(error)}</p>
+        <p>原配置和笔记都已保留。请检查 Znote 数据目录的读写权限。</p>
+        <button className="primary" onClick={start}>
+          重试
+        </button>
+      </main>,
+    )
+  }
+}
+void start()

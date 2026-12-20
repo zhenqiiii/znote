@@ -9,24 +9,68 @@ import Foundation
         let suite = "ZnoteTest-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let folders = Workspaces(defaults: defaults)
+        let directory = root.appendingPathComponent("data")
+        let folders = AppData(directory: directory)
+        let initial = try folders.prepare(legacy: defaults)
+        assert(initial.automaticUpdates == true && initial.lastFolder == nil)
         let path = root.path
-        for i in 1...12 { folders.remember("\(path)/\(i)", sample: false) }
-        folders.remember(path, sample: false)
-        folders.remember(path + "/11", sample: false)
-        folders.remember(path + "/sample", sample: true)
-        let restored = Workspaces(defaults: UserDefaults(suiteName: suite)!)
-        assert(restored.paths.count == 13)
-        assert(restored.paths.first == path + "/1" && restored.paths.last == path)
-        assert(Set(restored.paths).count == 13)
-        assert(defaults.string(forKey: "folder") == path + "/sample")
+        for i in 1...12 { _ = try folders.remember("\(path)/\(i)", sample: false) }
+        _ = try folders.remember(path, sample: false)
+        _ = try folders.remember(path + "/11", sample: false)
+        _ = try folders.remember(path + "/sample", sample: true)
+        let restored = AppData(directory: directory)
+        let paths = try restored.paths
+        let prefs = try restored.prepare(legacy: defaults)
+        assert(paths.count == 13 && paths.first == path + "/1" && paths.last == path)
+        assert(Set(paths).count == 13 && prefs.lastFolder == path + "/sample")
+        assert(defaults.object(forKey: "folder") == nil)
         let resolved = try restored.resolve(path)
         assert(resolved.path == path)
         expectFailure("unknown path") { _ = try restored.resolve(path + "/13") }
-        assert(restored.forget(path).count == 12 && FileManager.default.fileExists(atPath: path))
+        let remaining = try restored.forget(path)
+        assert(remaining.count == 12 && FileManager.default.fileExists(atPath: path))
         expectFailure("removed entry") { _ = try folders.resolve(path) }
-        folders.remember(path + "/link", sample: false)
+        _ = try folders.remember(path + "/link", sample: false)
         expectFailure("changed link") { _ = try folders.resolve(path + "/link") }
+
+        let a = path + "/课题/笔记", b = path + "/实验/笔记"
+        defaults.set(false, forKey: "automaticUpdates")
+        defaults.set(a, forKey: "folder")
+        defaults.set([a,b], forKey: "workspaces")
+        defaults.set("test frame", forKey: "NSWindow Frame Main")
+        let old = AppData(directory: root.appendingPathComponent("upgrade"))
+        let original = try old.prepare(legacy: defaults)
+        assert(original.lastFolder == a && original.automaticUpdates == false && original.windowFrame == "test frame")
+        let originalPaths = try old.paths
+        assert(originalPaths == [a,b])
+        _ = try old.remember(old.sample.path, sample: true, restoring: true)
+        let offline = try old.settings.lastFolder
+        assert(offline == a)
+        let record = WorkspaceState(path: a, stars: ["论文.md"], last: "实验.md")
+        let other = WorkspaceState(path: b, stars: [], last: "")
+        let legacy = Settings(automaticUpdates: true, hidden: true, width: 309, zoom: 130, checkedUpdates: 1700000000000)
+        // Simulate a previous exit after the first workspace was written.
+        try old.saveState(record)
+        let upgraded = try old.migrate(legacy, [WorkspaceState(path:a, last:"旧值"), other])
+        assert(upgraded.storageVersion == 1 && upgraded.automaticUpdates == false && upgraded.checkedUpdates == 1700000000000)
+        let first = try old.state(a), second = try old.state(b)
+        assert(first.stars == record.stars && first.last == record.last && second.stars == [] && second.last == "")
+        try old.update { $0.automaticUpdates = true; $0.zoom = 90 }
+        try old.saveState(WorkspaceState(path: a, stars: []))
+        _ = try old.forget(b)
+        let fresh = AppData(directory: old.directory)
+        _ = try fresh.prepare(legacy: defaults)
+        let next = try fresh.migrate(legacy, [record])
+        let newState = try fresh.state(a), newList = try fresh.paths
+        assert(next.zoom == 90 && next.automaticUpdates == true && next.width == 309 && next.hidden == true)
+        assert(newState.stars == [] && newState.last == record.last && newList == [a])
+        assert(!defaults.bool(forKey: "automaticUpdates") && defaults.stringArray(forKey: "workspaces") == [a,b])
+        let damaged = old.directory.appendingPathComponent("settings.json")
+        try Data("{".utf8).write(to: damaged)
+        expectFailure("corrupt settings") { _ = try fresh.prepare(legacy: defaults) }
+        let unchanged = try Data(contentsOf: damaged)
+        assert(unchanged == Data("{".utf8))
+        print("PASS: Mac legacy defaults, workspace migration, interrupted import, restart, corrupt settings")
     }
 
     static func updates() throws {
