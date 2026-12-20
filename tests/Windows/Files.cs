@@ -49,6 +49,8 @@ static void TestMigration(string root)
     File.WriteAllText(disabled, "");
     var data = new AppData(dir);
     var prefs = data.Prepare();
+    Check(prefs.WorkspaceNames == null, "Old profiles must not require aliases.");
+    data.Update(s => s.Apply(new(WorkspaceNames: new() { [a] = "实验记录", [b] = "论文精读" })));
     Check(prefs.AutomaticUpdates == false && prefs.LastFolder == b && File.ReadAllText(registry) == original, "v0.2.0 preferences.");
     data.Remember(data.Sample, true, true);
     Check(data.Preferences.LastFolder == b, "Startup fallback overwrote the offline space.");
@@ -74,6 +76,9 @@ static void TestMigration(string root)
         && current.CheckedUpdates == 1700000000000 && current.Hidden == true, "Settings unexpectedly reverted.");
     Check(reopened.Paths.SequenceEqual([a]) && reopened.State(a).Stars!.Length == 0
         && reopened.State(a).Last == first.Last, "Overwrote a newer record.");
+    Check(current.WorkspaceNames?[a] == "实验记录" && current.WorkspaceNames?[b] == "论文精读", "Workspace names lost.");
+    reopened.Update(s => s.Apply(new(WorkspaceNames: new())));
+    Check(reopened.Preferences.WorkspaceNames?.Count == 0 && reopened.Preferences.LastFolder == a, "Reset lost path.");
     Check(reopened.State(a).Sort == "created-asc" && reopened.State(b).Sort == null, "Workspace order leaked.");
     Check(File.ReadAllText(legacy) == b && File.Exists(disabled), "Modified old preference backups.");
     File.WriteAllText(registry, "{");

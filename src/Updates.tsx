@@ -146,8 +146,8 @@ export function useUpdates() {
         </button>
         <p>
           {enabled
-            ? '每天检查一次 GitHub 正式版。有新版时自动下载，退出时先保存笔记，再安装。关闭开关会取消本次更新。'
-            : '只在点击「检查更新」时查询 GitHub。发现新版后，你可以选择是否下载和安装。'}
+            ? '每天检查更新，有新版就下载。退出时先保存笔记，再安装。'
+            : '点击「检查更新」后，可手动下载和安装新版。'}
         </p>
         <div className={'update-status ' + phase} role="status">
           {pending ? (
@@ -161,8 +161,10 @@ export function useUpdates() {
           )}
           <span>{message}</span>
         </div>
-        {phase === 'ready' ? (
-          <p>{enabled ? '可继续写笔记，正常退出时安装。' : '点击下方按钮安装。直接退出将取消本次下载。'}</p>
+        {enabled && (pending || phase === 'ready') ? (
+          <p>关闭自动更新会取消本次更新。</p>
+        ) : phase === 'ready' ? (
+          <p>点击「重启并更新」安装，直接退出将取消更新。</p>
         ) : (
           checked > 0 &&
           phase !== 'available' &&

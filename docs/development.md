@@ -31,9 +31,11 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 
 | 文件 | 保存内容 |
 | --- | --- |
-| `settings.json` | 配置格式版本、上次打开的空间、自动更新开关和检查时间、侧栏宽度、缩放、隐藏文件选项。Mac 还会保存窗口位置。 |
+| `settings.json` | 配置格式版本、空间显示名、上次打开的空间、自动更新开关和检查时间、侧栏宽度、缩放、隐藏文件选项。Mac 还会保存窗口位置。 |
 | `workspaces.json` | 用户添加的目录绝对路径，按添加顺序排列。示例笔记有独立入口。 |
 | `workspaces/<标识>.json` | 单个空间的路径、文件排序、收藏和上次打开的文件。标识由空间路径的 UTF-8 字节计算 SHA-256 得到，同名目录各自独立。 |
+
+`settings.json` 中的 `workspaceNames` 按目录绝对路径记录自定义显示名。没有对应记录时，界面使用文件夹原名。切换空间和读写文件始终使用原路径。
 
 首次启动先读取 Mac 的旧系统偏好或 Windows 的 `last-folder.txt` 和 `updates-disabled`。Windows 沿用原来的 `workspaces.json`。[界面启动代码](../src/preferences.ts) 再导入旧版网页存储中的偏好、收藏和上次打开的文件，包括当前没有挂载的空间。迁移只复制记录，只有系统文件夹选择器和原来的空间列表可以授权访问目录。
 

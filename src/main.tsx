@@ -28,6 +28,7 @@ import { Pane } from './Pane'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
 import { useUpdates } from './Updates'
+import { useWorkspaceNames } from './Workspaces'
 import { isZoomKey, useZoom } from './Zoom'
 import {
   flushPreferences,
@@ -46,6 +47,8 @@ const initial: History = { paths: [], index: -1 }
 function App() {
   const updates = useUpdates()
   const [folder, setFolder] = useState<Folder>()
+  const names = useWorkspaceNames()
+  const rootName = folder ? names.label(folder) : ''
   const [doc, setDoc] = useState<LocalDoc>()
   const [, redraw] = useReducer((v) => v + 1, 0)
   const [history, nav] = useState(initial)
@@ -105,7 +108,6 @@ function App() {
     setDoc(next)
     selectDir('')
     setWorkspaceState(root, { last: p })
-    document.title = base(p) + ' · Znote'
   }
 
   async function navigate(p: string, index?: number, force = false) {
@@ -145,7 +147,6 @@ function App() {
       collapse(false)
       const state = workspaceState(root)
       setStars(state.stars ?? (root.sample ? ['工作记录/每周计划.md', '读书笔记/阅读清单.md'] : []))
-      document.title = root.name + ' · Znote'
       const last = state.last ?? (root.sample ? example : '')
       if (last) {
         try {
@@ -232,6 +233,10 @@ function App() {
     if (doc && doc.data.kind === 'text' && (await doc.flush())) notify('已保存到本地')
   }
   useEffect(() => {
+    const title = activeName || rootName
+    document.title = title ? title + ' · Znote' : 'Znote'
+  }, [activeName, rootName])
+  useEffect(() => {
     const warn = () => notify('无法保存应用设置，请检查数据目录是否可写。')
     window.addEventListener('znote:settingsError', warn)
     void activate('start')
@@ -297,7 +302,7 @@ function App() {
       e.button !== 0 ||
       !macHost ||
       !(e.target as Element).closest('[data-drag]') ||
-      (e.target as Element).closest('button,input,.menu')
+      (e.target as Element).closest('button,input,.menu,dialog')
     )
       return
     void macHost.postMessage({ action: 'drag' })
@@ -327,6 +332,7 @@ function App() {
       {folder && (
         <Sidebar
           key={folder.id}
+          names={names}
           folder={folder}
           active={path}
           savedIn={savedIn}
@@ -382,7 +388,11 @@ function App() {
             onClick={() => navigate(history.paths[history.index + 1], history.index + 1)}
           />
           <div className="crumbs" title={path} data-drag>
-            {folder && <span className="root-name">{folder.name}</span>}
+            {folder && (
+              <span className="root-name" title={rootName}>
+                {rootName}
+              </span>
+            )}
             {folders.map((f, i) => (
               <span key={i}>
                 <ChevronRight />
@@ -487,7 +497,7 @@ function App() {
           !busy && (
             <div className="blank">
               <FolderOpen size={40} />
-              <h2>{folder?.name || 'Znote'}</h2>
+              <h2 title={rootName}>{rootName || 'Znote'}</h2>
               <p>{folder ? '从左侧打开一个文件，或新建 Markdown 笔记。' : '选择一个文件夹来存放笔记。'}</p>
               {folder && (
                 <button className="primary" onClick={() => ask('file')}>
@@ -541,7 +551,7 @@ function App() {
             >
               {modal.dir && modal.type !== 'rename' ? (
                 <select name="location" defaultValue={modal.dir} aria-label="保存位置">
-                  <option value="">{folder?.name}（根目录）</option>
+                  <option value="">{rootName}（根目录）</option>
                   {modal.dir.split('/').map((_, i) => {
                     const path = modal.dir
                       .split('/')
@@ -549,13 +559,13 @@ function App() {
                       .join('/')
                     return (
                       <option key={path} value={path}>
-                        {join(folder?.name || '', path)}
+                        {join(rootName, path)}
                       </option>
                     )
                   })}
                 </select>
               ) : (
-                <p>{join(folder?.name || '', modal.dir) || '/'}</p>
+                <p>{join(rootName, modal.dir) || '/'}</p>
               )}
               <input
                 name="name"

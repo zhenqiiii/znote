@@ -311,6 +311,30 @@ internal sealed class MainWindow : Form
             """);
     }
 
+    private async Task TestWorkspaceName(CoreWebView2 core)
+    {
+        var offline = config.Paths.Single();
+        await core.ExecuteScriptAsync("document.querySelector('.vault-btn').click()");
+        await core.ExecuteScriptAsync("document.querySelector('.workspace-rename').click()");
+        await core.ExecuteScriptAsync("""
+            (() => {
+                const input = document.querySelector('dialog [aria-label="空间名称"]');
+                input.value = '阅读计划';
+                input.form.requestSubmit();
+            })()
+            """);
+        for (var retry = 0; retry < 50; retry++)
+        {
+            await Task.Delay(100);
+            if (await core.ExecuteScriptAsync("document.querySelector('dialog[open]') === null") != "true") continue;
+            if (config.Preferences.WorkspaceNames?.GetValueOrDefault(offline) == "阅读计划"
+                && config.Paths.Single() == offline && !Directory.Exists(offline)
+                && config.State(offline).Last == "测试.md" && currentId == SamplePath) return;
+            break;
+        }
+        throw new IOException("重命名笔记空间失败，或原目录绑定发生变化。");
+    }
+
     // Run the published executable on a Windows runner with an isolated data directory.
     private async Task SelfTest(CoreWebView2 core)
     {
@@ -373,6 +397,7 @@ internal sealed class MainWindow : Form
                 })()
                 """);
             if (version != JsonSerializer.Serialize(updates.Current)) throw new IOException("软件更新窗口或版本号异常。");
+            await TestWorkspaceName(core);
             updates.TestReplacement();
             var changed = await core.ExecuteScriptAsync("""
                 (() => {

@@ -8,7 +8,8 @@ using System.Text.Unicode;
 namespace Znote;
 
 internal sealed record Settings(int? StorageVersion = null, string? LastFolder = null, bool? AutomaticUpdates = null,
-    string? WindowFrame = null, bool? Hidden = null, double? Width = null, int? Zoom = null, long? CheckedUpdates = null)
+    string? WindowFrame = null, bool? Hidden = null, double? Width = null, int? Zoom = null, long? CheckedUpdates = null,
+    Dictionary<string, string>? WorkspaceNames = null)
 {
     // Editor messages cannot change the root, update policy or migration state.
     public Settings Apply(Settings patch) => this with
@@ -16,7 +17,8 @@ internal sealed record Settings(int? StorageVersion = null, string? LastFolder =
         Hidden = patch.Hidden ?? Hidden,
         Width = patch.Width is >= 205 and <= 410 ? patch.Width : Width,
         Zoom = patch.Zoom is >= 70 and <= 180 ? patch.Zoom : Zoom,
-        CheckedUpdates = patch.CheckedUpdates is >= 0 ? patch.CheckedUpdates : CheckedUpdates
+        CheckedUpdates = patch.CheckedUpdates is >= 0 ? patch.CheckedUpdates : CheckedUpdates,
+        WorkspaceNames = patch.WorkspaceNames ?? WorkspaceNames
     };
 }
 

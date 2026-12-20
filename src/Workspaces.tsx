@@ -1,0 +1,222 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ChevronDown,
+  Folder as FolderIcon,
+  FolderOpen,
+  Pencil,
+  X,
+} from 'lucide-react'
+import type { Folder } from './files'
+import { native, revealLabel, shortcut } from './platform'
+import { preference, saveWorkspaceNames } from './preferences'
+import { Brand, Menu, Modal } from './ui'
+
+function directoryName(folder: Folder, path: string) {
+  if (path === folder.id) return folder.name
+  return path.split(path.startsWith('/') ? '/' : '\\').pop() || path
+}
+
+export function useWorkspaceNames() {
+  const [names, setNames] = useState(() => preference('workspaceNames', {}))
+  function label(folder: Folder, path = folder.id) {
+    return names[path] || directoryName(folder, path)
+  }
+  async function rename(folder: Folder, path: string, name: string) {
+    if (name === label(folder, path)) return
+    const next = { ...names }
+    if (name === directoryName(folder, path)) delete next[path]
+    else next[path] = name
+    await saveWorkspaceNames(next)
+    setNames(next)
+  }
+  return { label, rename }
+}
+
+export type WorkspaceNames = ReturnType<typeof useWorkspaceNames>
+
+function RenameWorkspace({
+  folder,
+  path,
+  names,
+  close,
+}: {
+  folder: Folder
+  path: string
+  names: WorkspaceNames
+  close: () => void
+}) {
+  const original = directoryName(folder, path)
+  const current = names.label(folder, path)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const save = async (name: string) => {
+    if (saving) return
+    if (!name) return setError('请填写空间名称。')
+    setSaving(true)
+    try {
+      await names.rename(folder, path, name)
+      close()
+    } catch {
+      setError('无法保存空间名称，请检查应用配置目录的写入权限。')
+      setSaving(false)
+    }
+  }
+  return (
+    <Modal
+      title="重命名笔记空间"
+      close={() => {
+        if (!saving) close()
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void save(String(new FormData(event.currentTarget).get('name')).trim())
+        }}
+      >
+        <p>只改显示名称，文件夹名不变。</p>
+        <input
+          name="name"
+          aria-label="空间名称"
+          defaultValue={current}
+          autoComplete="off"
+          disabled={saving}
+          onChange={() => setError('')}
+        />
+        <p className="workspace-location" title={path} dir="rtl">
+          <bdi dir="ltr">{native ? path : original}</bdi>
+        </p>
+        {error && (
+          <p className="warning" role="alert">
+            {error}
+          </p>
+        )}
+        <footer>
+          {current !== original && (
+            <button type="button" className="left" disabled={saving} onClick={() => void save(original)}>
+              恢复原名
+            </button>
+          )}
+          <button type="button" disabled={saving} onClick={close}>
+            取消
+          </button>
+          <button className="primary" disabled={saving}>
+            保存
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
+type Props = {
+  folder: Folder
+  names: WorkspaceNames
+  pick: (sample?: boolean) => void
+  reopen: (path: string) => void
+  forget: (path: string) => void
+  open: boolean
+  toggle: () => void
+  close: () => void
+}
+
+export function WorkspaceMenu({ folder, names, pick, reopen, forget, open, toggle, close }: Props) {
+  const active = useRef<HTMLButtonElement>(null)
+  const [editing, edit] = useState<string>()
+  const name = names.label(folder)
+  useEffect(() => {
+    if (open) active.current?.scrollIntoView({ block: 'nearest' })
+  }, [open])
+  return (
+    <div className="vault pop">
+      <button className="vault-btn" title={name} onClick={toggle}>
+        <Brand />
+        <span className="name">{name}</span>
+        <ChevronDown size={15} />
+      </button>
+      {open && (
+        <Menu close={close} className="folder-picker">
+          <button onClick={() => pick()} title={native ? '打开文件夹并添加为笔记空间' : undefined}>
+            <FolderOpen />
+            打开文件夹…<kbd>{shortcut('O')}</kbd>
+          </button>
+          {!folder.sample && (
+            <button onClick={() => pick(true)}>
+              <BookOpen />
+              打开示例笔记
+            </button>
+          )}
+          {!folder.workspaces?.includes(folder.id) && (
+            <button onClick={() => edit(folder.id)}>
+              <Pencil />
+              重命名笔记空间
+            </button>
+          )}
+          {folder.reveal && (
+            <button onClick={() => folder.reveal?.('')}>
+              <ArrowUpRight />
+              {revealLabel}
+            </button>
+          )}
+          {!!folder.workspaces?.length && (
+            <>
+              <hr />
+              <small>笔记空间</small>
+              <div className="workspaces">
+                {folder.workspaces.map((path) => {
+                  const current = path === folder.id
+                  return (
+                    <div className="workspace" key={path}>
+                      <button
+                        className="workspace-open"
+                        ref={current ? active : undefined}
+                        title={path}
+                        aria-current={current ? 'true' : undefined}
+                        onClick={() => !current && reopen(path)}
+                      >
+                        {current ? <Check /> : <FolderIcon />}
+                        <span>
+                          <bdi>{names.label(folder, path)}</bdi>
+                          <bdi className="workspace-path" dir="rtl">
+                            <bdi dir="ltr">{path}</bdi>
+                          </bdi>
+                        </span>
+                      </button>
+                      <button
+                        className="workspace-action workspace-rename"
+                        title="重命名笔记空间"
+                        aria-label={'重命名笔记空间 ' + path}
+                        onClick={() => edit(path)}
+                      >
+                        <Pencil />
+                      </button>
+                      {!current && (
+                        <button
+                          className="workspace-action workspace-remove"
+                          title="移除笔记空间，保留文件"
+                          aria-label={'从笔记空间中移除 ' + path}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            forget(path)
+                          }}
+                        >
+                          <X />
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </Menu>
+      )}
+      {editing && (
+        <RenameWorkspace folder={folder} names={names} path={editing} close={() => edit(undefined)} />
+      )}
+    </div>
+  )
+}

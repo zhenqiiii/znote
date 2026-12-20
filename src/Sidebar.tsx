@@ -27,13 +27,13 @@ import {
   X,
   Eye,
   EyeOff,
-  BookOpen,
   FileArchive,
   ArrowUpCircle,
   LoaderCircle,
 } from 'lucide-react'
 import { base, errorText, ext, isImage, isNote, parent, type Folder, type Entry } from './files'
-import { Brand, Menu, Tool } from './ui'
+import { Menu, Tool } from './ui'
+import { WorkspaceMenu, type WorkspaceNames } from './Workspaces'
 import { FileOrderMenu, orderEntries, readOrder, type FileOrder } from './FileOrder'
 import { setWorkspaceState, workspaceState } from './preferences'
 
@@ -52,6 +52,7 @@ type Tree = {
   context: (e: MouseEvent, item: Entry) => void
 }
 type Props = {
+  names: WorkspaceNames
   savedIn?: { dir: string }
   folder: Folder
   active: string
@@ -168,11 +169,13 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
 
 function Matches({
   folder,
+  rootName,
   query,
   hidden,
   choose,
 }: {
   folder: Folder
+  rootName: string
   query: string
   hidden: boolean
   choose: (p: string) => void
@@ -216,7 +219,7 @@ function Matches({
           <FileIcon path={path} />
           <div>
             <FileName path={path} />
-            <small>{parent(path) || folder.name}</small>
+            <small>{parent(path) || rootName}</small>
           </div>
         </button>
       ))}
@@ -234,7 +237,6 @@ export function Sidebar(props: Props) {
   const [showFiles, setShowFiles] = useState(true)
   const [showStars, setShowStars] = useState(true)
   const scroller = useRef<HTMLDivElement>(null)
-  const activeWorkspace = useRef<HTMLButtonElement>(null)
   const target = defaultDir || parent(active)
   const close = () => setMenu('')
   function expand(path: string) {
@@ -246,9 +248,6 @@ export function Sidebar(props: Props) {
     setQuery('')
     setShowFiles(true)
   }
-  useEffect(() => {
-    if (menu === 'vault') activeWorkspace.current?.scrollIntoView({ block: 'nearest' })
-  }, [menu])
   useEffect(() => {
     if (active) expand(parent(active))
   }, [active])
@@ -296,89 +295,19 @@ export function Sidebar(props: Props) {
     },
   }
   const item = context?.item
-  const actions = (
-    <>
-      <button onClick={() => props.pick()} title={native ? '打开文件夹并添加为笔记空间' : undefined}>
-        <FolderOpen />
-        打开文件夹…<kbd>{shortcut('O')}</kbd>
-      </button>
-      {!folder.sample && (
-        <button onClick={() => props.pick(true)}>
-          <BookOpen />
-          打开示例笔记
-        </button>
-      )}
-      {folder.reveal && (
-        <button onClick={() => folder.reveal?.('')}>
-          <ArrowUpRight />
-          {revealLabel}
-        </button>
-      )}
-    </>
-  )
   return (
     <aside className="sidebar">
       <div className="side-top" data-drag>
-        <div className="vault pop">
-          <button
-            className="vault-btn"
-            title={folder.name}
-            onClick={() => setMenu(menu === 'vault' ? '' : 'vault')}
-          >
-            <Brand />
-            <span className="name">{folder.name}</span>
-            <ChevronDown size={15} />
-          </button>
-          {menu === 'vault' && (
-            <Menu close={close} className="folder-picker">
-              {actions}
-              {!!folder.workspaces?.length && (
-                <>
-                  <hr />
-                  <small>笔记空间</small>
-                  <div className="workspaces">
-                    {folder.workspaces.map((path) => {
-                      const name = path.split(/[\\/]/).pop() || path
-                      const current = path === folder.id
-                      return (
-                        <div className="workspace" key={path}>
-                          <button
-                            className="workspace-open"
-                            ref={current ? activeWorkspace : undefined}
-                            title={path}
-                            aria-current={current ? 'true' : undefined}
-                            onClick={() => !current && props.reopen(path)}
-                          >
-                            {current ? <Check /> : <FolderIcon />}
-                            <span>
-                              <bdi>{name}</bdi>
-                              <bdi className="workspace-path" dir="rtl">
-                                <bdi dir="ltr">{path}</bdi>
-                              </bdi>
-                            </span>
-                          </button>
-                          {!current && (
-                            <button
-                              className="workspace-remove"
-                              title="移除笔记空间，保留文件"
-                              aria-label={'从笔记空间中移除 ' + path}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                props.forget(path)
-                              }}
-                            >
-                              <X />
-                            </button>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </>
-              )}
-            </Menu>
-          )}
-        </div>
+        <WorkspaceMenu
+          folder={folder}
+          names={props.names}
+          pick={props.pick}
+          reopen={props.reopen}
+          forget={props.forget}
+          open={menu === 'vault'}
+          toggle={() => setMenu(menu === 'vault' ? '' : 'vault')}
+          close={close}
+        />
         <Tool label="收起侧边栏" icon={PanelLeft} onClick={props.collapse} size={18} />
       </div>
       <div className="search">
@@ -414,6 +343,7 @@ export function Sidebar(props: Props) {
         {query.trim() ? (
           <Matches
             folder={folder}
+            rootName={props.names.label(folder)}
             query={query}
             hidden={hidden}
             choose={(path) => {

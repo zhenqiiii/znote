@@ -511,7 +511,7 @@ async function desktop(t, automatic = false) {
     let id = workspaces[0]
     let token = 1
     window.calls = []
-    window.latest = '0.3.0'
+    window.latest = '0.3.2'
     localStorage.setItem('znote:last:' + id, JSON.stringify('笔记.md'))
     localStorage.setItem('znote:stars:' + id, JSON.stringify(['笔记.md']))
     localStorage.setItem('znote:stars:' + workspaces[1], '[]')
@@ -538,11 +538,12 @@ async function desktop(t, automatic = false) {
         return prefs
       }
       if (action === 'savePreferences') {
+        if (window.failPreferences) throw Error('配置目录只读')
         Object.assign(prefs, req.prefs)
         write()
         return true
       }
-      if (action === 'updateInfo') return { version: '0.2.1', automatic }
+      if (action === 'updateInfo') return { version: '0.3.1', automatic }
       if (action === 'checkUpdate') return window.latest
       if (action === 'downloadUpdate' && window.hold) return new Promise((r) => (window.releaseDownload = r))
       if (action === 'setUpdates' || action === 'downloadUpdate' || action === 'installUpdate') return true
@@ -687,6 +688,109 @@ test('desktop migrates every legacy space once before opening files and keeps ne
   assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'migrate')), false)
 })
 
+test('workspace names follow full paths across switches and reloads without renaming files', async (t) => {
+  const { page, menu } = await desktop(t)
+  const a = '/论文/research',
+    b = '/实验/research',
+    win = 'C:\\Users\\Student\\Documents\\科研记录'
+  const input = page.getByRole('textbox', { name: '空间名称' })
+  const edit = async (path) => {
+    await menu()
+    await page.getByRole('button', { name: '重命名笔记空间 ' + path, exact: true }).click()
+    await input.waitFor()
+  }
+  const rename = async (path, name) => {
+    await edit(path)
+    await input.fill(name)
+    await input.press('Enter')
+    await page.locator('dialog').waitFor({ state: 'detached' })
+  }
+  const title = page.locator('.vault-btn .name')
+  const preferences = () => page.evaluate(() => JSON.parse(sessionStorage.settings).workspaceNames)
+  const state = await page.evaluate(async () => {
+    await window.znoteClose()
+    return sessionStorage.states
+  })
+  await rename(a, '  论文精读  ')
+  await rename(b, '实验记录')
+  await rename(win, '研究 / 2026')
+  assert.equal(await title.textContent(), '论文精读')
+  assert.equal(await page.locator('.root-name').textContent(), '论文精读')
+  assert.deepEqual(await preferences(), { [a]: '论文精读', [b]: '实验记录', [win]: '研究 / 2026' })
+  assert.equal(await page.evaluate(() => sessionStorage.states), state)
+  assert.ok(
+    await page.evaluate(
+      () => !window.calls.some((c) => ['workspace', 'rename', 'write', 'create'].includes(c.action)),
+    ),
+  )
+  await page.reload()
+  await page.locator('.paper h1').waitFor()
+  assert.equal(await title.textContent(), '论文精读')
+  await menu()
+  assert.equal(await page.locator('.workspace-open[aria-current]').getAttribute('title'), a)
+  assert.equal(await page.getByTitle(b).locator('.workspace-path').textContent(), b)
+  assert.match(await page.getByTitle(win).innerText(), /研究 \/ 2026/)
+  await page.getByTitle(b).click()
+  await page.locator('.blank h2').waitFor()
+  assert.equal(await title.textContent(), '实验记录')
+  assert.equal(await page.locator('.blank h2').textContent(), '实验记录')
+  await edit(b)
+  assert.equal(await input.inputValue(), '实验记录')
+  await page.getByRole('button', { name: '恢复原名' }).click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal(await title.textContent(), 'research')
+  assert.deepEqual(await preferences(), { [a]: '论文精读', [win]: '研究 / 2026' })
+  await menu()
+  await page.getByTitle(a).click()
+  await page.locator('.paper h1').waitFor()
+  assert.equal(await title.textContent(), '论文精读')
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((c) => c.action === 'workspace').map((c) => c.path)),
+    [b, a],
+  )
+})
+
+test('empty names, cancelled edits and failed writes keep the current workspace name', async (t) => {
+  const { page, menu } = await desktop(t)
+  const input = page.getByRole('textbox', { name: '空间名称' })
+  await menu()
+  await page.locator('.workspace-rename').first().click()
+  await input.fill('   ')
+  await input.press('Enter')
+  await page.getByText('请填写空间名称。').waitFor()
+  await page.evaluate(() => (window.failPreferences = true))
+  await input.fill('不应保存')
+  await input.press('Enter')
+  await page.locator('dialog .warning', { hasText: '无法保存' }).waitFor()
+  assert.equal(await input.inputValue(), '不应保存')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.vault-btn .name').textContent(), 'research')
+  await page.evaluate(() => (window.failPreferences = false))
+  await menu()
+  await page.locator('.workspace-rename').first().click()
+  await input.fill('很长的空间名'.repeat(30))
+  await input.press('Enter')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.ok(await page.locator('.side-top').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await menu()
+  assert.ok(await page.locator('.workspaces').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert.ok(await page.locator('.workspace-rename').first().isVisible())
+})
+
+test('renaming the sample space preserves the real sample folder and note', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const original = await raw(travel)
+  await page.locator('.vault-btn').click()
+  await by('重命名笔记空间').click()
+  await page.getByLabel('空间名称').fill('临时试写')
+  await page.locator('dialog .primary').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await page.reload()
+  await page.locator('.paper h1').waitFor()
+  await by('临时试写').waitFor()
+  assert.equal(await raw(travel), original)
+})
+
 test('a workspace switch waits for pending favorite changes', async (t) => {
   const { page, menu } = await desktop(t)
   await page.evaluate(async () => {
@@ -802,8 +906,11 @@ test('automatic download can be cancelled and a stale reply cannot start an upda
   await page.waitForFunction(() => !!window.releaseDownload)
   await updates()
   const toggle = page.getByRole('switch', { name: '自动更新' })
+  const notice = page.getByText('关闭自动更新会取消本次更新。')
+  await notice.waitFor()
   await toggle.click()
   await page.locator('.auto-update[aria-checked=false]').waitFor()
+  assert.equal(await notice.count(), 0)
   await page.evaluate(() => {
     window.releaseDownload(true)
     window.hold = false
@@ -813,6 +920,7 @@ test('automatic download can be cancelled and a stale reply cannot start an upda
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'checkUpdate').length), 1)
   await toggle.click()
   await page.locator('.update-status.ready').waitFor()
+  await notice.waitFor()
   await page.getByText('稍后', { exact: true }).click()
   await page.getByRole('button', { name: '新版已就绪' }).click()
   await toggle.click()
@@ -830,6 +938,11 @@ test('successful checks survive restart and run again the following day', async 
   await page.clock.fastForward(3000)
   await updates()
   await page.locator('.update-status.current').waitFor()
+  assert.ok(
+    await page
+      .locator('.updates > p')
+      .evaluate((el) => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))),
+  )
   await page.reload()
   await page.locator('.paper h1').waitFor()
   await page.clock.fastForward(5 * 60 * 1000)

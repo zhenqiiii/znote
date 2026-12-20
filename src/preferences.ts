@@ -6,6 +6,7 @@ type Preferences = {
   width?: number
   zoom?: number
   checkedUpdates?: number
+  workspaceNames?: Record<string, string>
 }
 export type WorkspaceState = { stars?: string[]; last?: string; sort?: string }
 let settings: Preferences = {}
@@ -27,12 +28,17 @@ function localPreferences(): Preferences {
   const width = readLocal('width')
   const zoom = readLocal('zoom')
   const checkedUpdates = readLocal('checkedUpdates')
+  const names = readLocal('workspaceNames')
   const prefs: Preferences = {}
   if (typeof hidden === 'boolean') prefs.hidden = hidden
   if (typeof width === 'number' && width >= 205 && width <= 410) prefs.width = width
   if (typeof zoom === 'number' && Number.isInteger(zoom) && zoom >= 70 && zoom <= 180) prefs.zoom = zoom
   if (typeof checkedUpdates === 'number' && Number.isSafeInteger(checkedUpdates) && checkedUpdates >= 0)
     prefs.checkedUpdates = checkedUpdates
+  if (names && typeof names === 'object' && !Array.isArray(names))
+    prefs.workspaceNames = Object.fromEntries(
+      Object.entries(names).filter(([, name]) => typeof name === 'string'),
+    )
   return prefs
 }
 
@@ -94,14 +100,13 @@ export function workspaceState(folder: Folder): WorkspaceState {
 function save(request: Record<string, unknown>, patch: Preferences | WorkspaceState, suffix = '') {
   if (native) {
     const host = native
-    writes = writes
-      .then(async () => {
-        await host.postMessage(request)
-      })
-      .catch(() => {
-        window.dispatchEvent(new Event('znote:settingsError'))
-      })
-    return
+    const pending = writes.then(async () => {
+      await host.postMessage(request)
+    })
+    writes = pending.catch(() => {
+      window.dispatchEvent(new Event('znote:settingsError'))
+    })
+    return pending
   }
   try {
     for (const [key, value] of Object.entries(patch)) {
@@ -110,6 +115,13 @@ function save(request: Record<string, unknown>, patch: Preferences | WorkspaceSt
   } catch {
     // Browser preview also works with local storage disabled.
   }
+}
+
+// Display names never participate in opening or authorizing a directory.
+export async function saveWorkspaceNames(workspaceNames: Record<string, string>) {
+  const prefs = { workspaceNames }
+  await save({ action: 'savePreferences', prefs }, prefs)
+  settings.workspaceNames = workspaceNames
 }
 
 export function setPreferences(prefs: Preferences) {

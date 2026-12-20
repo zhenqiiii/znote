@@ -540,6 +540,11 @@ main {
   color: #414847;
   flex-shrink: 0.5;
 }
+.crumbs .root-name {
+  display: block;
+  max-width: 40%;
+  text-overflow: ellipsis;
+}
 .current-crumb b {
   font-weight: 500;
 }
@@ -1001,6 +1006,10 @@ main {
   font-size: 21px;
   margin: 16px 0 3px;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .blank p {
   color: #818985;
@@ -1472,16 +1481,31 @@ dialog select {
 .workspace-open[aria-current] svg {
   color: var(--accent);
 }
-.workspace .workspace-remove {
+.workspace .workspace-action {
   width: 26px;
   height: 26px;
   padding: 5px;
-  margin-right: 4px;
   opacity: 0;
 }
-.workspace:hover .workspace-remove,
-.workspace:focus-within .workspace-remove {
+.workspace-action:last-child {
+  margin-right: 4px;
+}
+.workspace-open[aria-current] + .workspace-rename,
+.workspace:hover .workspace-action,
+.workspace:focus-within .workspace-action {
   opacity: 1;
+}
+.workspace .workspace-action svg {
+  width: 14px;
+  height: 14px;
+}
+.workspace-location {
+  margin: 0;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .updates {

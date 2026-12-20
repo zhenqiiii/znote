@@ -43,6 +43,8 @@ import Foundation
         assert(original.lastFolder == a && original.automaticUpdates == false && original.windowFrame == "test frame")
         let originalPaths = try old.paths
         assert(originalPaths == [a,b])
+        assert(original.workspaceNames == nil)
+        try old.update { $0.apply(Settings(workspaceNames: [a: "论文精读", b: "实验记录"])) }
         _ = try old.remember(old.sample.path, sample: true, restoring: true)
         let offline = try old.settings.lastFolder
         assert(offline == a)
@@ -64,6 +66,10 @@ import Foundation
         let next = try fresh.migrate(legacy, [record])
         let newState = try fresh.state(a), newList = try fresh.paths
         assert(next.zoom == 90 && next.automaticUpdates == true && next.width == 309 && next.hidden == true)
+        assert(next.workspaceNames == [a: "论文精读", b: "实验记录"])
+        try fresh.update { $0.apply(Settings(workspaceNames: [:])) }
+        let cleared = try fresh.settings
+        assert(cleared.workspaceNames == [:] && cleared.lastFolder == a)
         assert(newState.stars == [] && newState.last == record.last && newList == [a])
         assert(newState.sort == "modified-desc" && second.sort == nil)
         assert(!defaults.bool(forKey: "automaticUpdates") && defaults.stringArray(forKey: "workspaces") == [a,b])
