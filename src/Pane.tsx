@@ -1,8 +1,11 @@
+import { FindBar } from './FindBar'
+import type { FindRequest } from './search'
+import { trackPosition, type View } from './reading'
 import { native, modifier, revealLabel } from './platform'
 import type { Editor } from '@tiptap/core'
-import { useLayoutEffect, useRef, useState, type MouseEvent, type CSSProperties, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
-import { base, errorText, ext, isNote, relativePath } from './files'
+import { base, errorText, ext, external, isNote, relativePath } from './files'
 import { storeImage, type AttachmentLocation } from './attachments'
 import { renderPreview, requiresPreview, richEditor } from './markdown'
 import { sourceEditor } from './source'
@@ -23,6 +26,9 @@ type Props = {
   outline: boolean
   closeOutline: () => void
   zoom: Zoom
+  find?: FindRequest
+  closeFind: () => void
+  remember: () => void
   attachments: AttachmentLocation
 }
 
@@ -97,14 +103,20 @@ export function Pane({
   closeOutline,
   zoom,
   attachments,
+  find,
+  closeFind,
+  remember,
 }: Props) {
   const { path, data } = doc
   const note = data.kind === 'text' && isNote(path)
   const area = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [editor, setEditor] = useState<Editor>()
-  const [mode, setMode] = useState<Mode>(doc.mode)
-  const [limited, limit] = useState(doc.mode === 'preview')
+  const mode = doc.mode
+  const [limited, limit] = useState(doc.limited)
+  const [view, setView] = useState<View>()
+  const persist = useRef(remember)
+  persist.current = remember
   const ed = useRef<Editor | null>(null)
   const source = useRef<ReturnType<typeof sourceEditor> | null>(null)
   const wasActive = useRef(active)
@@ -120,6 +132,7 @@ export function Pane({
     if (m !== 'source') {
       try {
         const protect = requiresPreview(doc.text)
+        doc.limited = protect
         limit(protect)
         if (protect) m = 'preview'
       } catch {
@@ -127,8 +140,8 @@ export function Pane({
         return
       }
     }
+    doc.capture?.()
     doc.show(m)
-    setMode(m)
   }
 
   // The editor keeps its paste and drop handlers when attachment settings change.
@@ -141,11 +154,12 @@ export function Pane({
     const target = ed.current
     const destination = location.current
     if (!target) return
+    if (external(doc.path)) return notify('请在源码中插入相对路径，或打开所在文件夹后添加图片。')
     // Reserve names in insertion order, including rapid clipboard pastes.
     doc.uploads = doc.uploads
       .then(async () => {
         if (target.isDestroyed) return
-        const image = await storeImage(doc.folder, path, destination, file)
+        const image = await storeImage(doc.folder, doc.path, destination, file)
         if (target.isDestroyed) return
         // An image inserted into an empty note remains selected.
         const chain = target.chain().focus()
@@ -165,33 +179,51 @@ export function Pane({
     if (!el || data.kind !== 'text') return
     el.scrollTop = 0
     el.replaceChildren()
-    if (mode === 'source') {
-      const view = sourceEditor(el, doc)
-      source.current = view
-      if (!doc.text) view.focus()
-      return () => {
-        source.current = null
-        view.destroy()
-      }
-    }
+    const current: View = { area: el, mode }
     try {
-      if (mode === 'preview') {
+      if (mode === 'source') {
+        current.source = source.current = sourceEditor(el, doc)
+      } else if (mode === 'preview') {
         renderPreview(el, doc)
+      } else {
+        doc.upload = upload
+        if (doc.rich && doc.rich.text === doc.text) {
+          current.rich = doc.rich.editor
+          current.rich.mount(el)
+        } else {
+          doc.rich?.editor.destroy()
+          current.rich = richEditor(el, doc, (file) => doc.upload?.(file))
+        }
+        ed.current = current.rich
+        setEditor(current.rich)
+      }
+      setView(current)
+      const stop = trackPosition(doc, current, () => persist.current())
+      persist.current()
+      return () => {
+        stop()
+        doc.composing = false
+        doc.upload = undefined
+        if (current.source) {
+          doc.source = current.source.state
+          current.source.destroy()
+          source.current = null
+        }
+        if (current.rich) {
+          const editor = current.rich
+          editor.unmount()
+          doc.rich = { editor, text: doc.text }
+          ed.current = null
+          setEditor(undefined)
+        }
+      }
+    } catch (error) {
+      if (mode === 'source') {
+        notify(errorText(error))
         return
       }
-      const editor = richEditor(el, doc, upload)
-      ed.current = editor
-      setEditor(editor)
-      if (!doc.text) editor.commands.focus('start')
-      return () => {
-        ed.current = null
-        editor.destroy()
-        setEditor(undefined)
-      }
-    } catch {
       notify('这份文档无法完整显示，已切换到源码编辑。')
       doc.show('source')
-      setMode('source')
     }
   }, [doc, mode])
 
@@ -232,7 +264,10 @@ export function Pane({
           </button>
         </div>
       )}
-      {active && mode === 'rich' && editor && <Toolbar editor={editor} />}
+      {active && !find && mode === 'rich' && editor && <Toolbar editor={editor} />}
+      {find && view && view.mode === mode && (
+        <FindBar doc={doc} views={view} request={find} close={closeFind} />
+      )}
       <input
         type="file"
         ref={input}
@@ -244,11 +279,13 @@ export function Pane({
           event.currentTarget.value = ''
         }}
       />
-      <div className="work" style={{ '--scale': zoom.level / 100 } as CSSProperties}>
+      <div className="work">
         {data.kind === 'text' && (
           <div
             className={'area ' + mode + (mode === 'preview' ? ' paper' : '')}
             ref={area}
+            onCompositionStart={() => (doc.composing = true)}
+            onCompositionEnd={() => (doc.composing = false)}
             onClick={follow}
           />
         )}

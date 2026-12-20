@@ -68,6 +68,8 @@ static void TestMigration(string root)
     updates.SetEnabled(true);
     data.SaveState(new(a, Sort: "created-asc"));
     data.SaveState(new(a, Attachments: new("workspace", "资料/图片")));
+    data.SaveState(new(a, Tabs: ["研究.md","计划.md"], Unnamed: ["计划.md"],
+        Positions: new() { ["研究.md"] = new("rich", 313.5, 21, 3) }));
     data.SaveState(new(a, Stars: []));
     data.Update(s => s.Apply(new(Zoom: 90)));
     data.Remember(a, false);
@@ -89,6 +91,9 @@ static void TestMigration(string root)
     reopened.Update(s => s.Apply(new(WorkspaceNames: new())));
     Check(reopened.Preferences.WorkspaceNames?.Count == 0 && reopened.Preferences.LastFolder == a, "Reset lost path.");
     Check(reopened.State(a).Sort == "created-asc" && reopened.State(b).Sort == null, "Workspace order leaked.");
+    var record = reopened.State(a);
+    Check(record.Tabs is ["研究.md", "计划.md"] && record.Unnamed is ["计划.md"]
+        && record.Positions?["研究.md"] == new ReadingPosition("rich", 313.5, 21, 3), "Tab position lost.");
     Check(reopened.State(a).Attachments == new AttachmentLocation("workspace", "资料/图片")
         && reopened.State(b).Attachments == null, "Workspace attachment location leaked.");
     Check(File.ReadAllText(legacy) == b && File.Exists(disabled), "Modified old preference backups.");
@@ -194,6 +199,7 @@ try
     File.WriteAllText(original, "外部改动");
     Reject(() => Send(new(6, "write", path, Version: version, Text: "stale")));
     Check(File.ReadAllText(original) == "外部改动", "Changed on disk.");
+    Reject(() => Send(new(6, "rename", path, Version:version, Name:"忽略.md")));
     Send(new(7, "rename", path, Name: "结果.md"));
     Check(File.Exists(folder.Resolve("工作/结果.md")), "Rename failed.");
     Send(new(8, "create", ".config", Text:"hidden"));

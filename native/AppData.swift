@@ -4,6 +4,7 @@ import CryptoKit
 struct Settings: Codable {
     var storageVersion: Int?
     var lastFolder: String?
+    var openFiles: [String: [String]]?
     var automaticUpdates: Bool?
     var windowFrame: String?
     var hidden: Bool?
@@ -29,12 +30,22 @@ struct AttachmentLocation: Codable {
     let path: String
 }
 
+struct ReadingPosition: Codable {
+    let mode: String
+    let scroll: Double
+    let cursor: Int
+    let block: Int
+}
+
 struct WorkspaceState: Codable {
     let path: String
     var stars: [String]?
     var last: String?
     var sort: String?
     var attachments: AttachmentLocation?
+    var tabs: [String]?
+    var unnamed: [String]?
+    var positions: [String: ReadingPosition]?
 }
 
 // All accesses are serialized by the native host. Old defaults are read only on first use.
@@ -124,6 +135,9 @@ struct AppData {
         if let last = patch.last { value.last = last }
         if let sort = patch.sort { value.sort = sort }
         if let attachments = patch.attachments { value.attachments = attachments }
+        if let tabs = patch.tabs { value.tabs = tabs }
+        if let unnamed = patch.unnamed { value.unnamed = unnamed }
+        if let positions = patch.positions { value.positions = positions }
         try save(value, to: stateFile(patch.path))
     }
 

@@ -13,9 +13,11 @@ internal static class Program
     private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        using var window = new MainWindow(args is ["--self-test"]);
-        Application.Run(window);
-        return window.ExitCode;
+        var testing = args is ["--self-test"];
+        if (!testing) OpenNotes.Register();
+        var desktop = new Desktop(testing);
+        desktop.Run(args);
+        return desktop.ExitCode;
     }
 }
 
@@ -38,11 +40,17 @@ internal sealed class MainWindow : Form
     private Folder? current;
     private string? currentId;
     private bool ready, closed;
+    private readonly OpenNotes notes = new();
+    private readonly List<string> pendingFiles;
+    private FileSystemWatcher? watcher;
+    private int changePending;
+
     private TaskCompletionSource<bool>? pendingClose;
     public int ExitCode { get; private set; }
 
-    public MainWindow(bool testing)
+    public MainWindow(bool testing, IEnumerable<string> files)
     {
+        pendingFiles = [.. files];
         this.testing = testing;
         data = testing ? Directory.CreateTempSubdirectory("znote-check-").FullName
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Znote");
@@ -165,7 +173,49 @@ internal sealed class MainWindow : Form
         Directory.Move(staging.FullName, SamplePath);
     }
 
-    private object Activate(string? selected, bool restore)
+    public void OpenFiles(IEnumerable<string> files)
+    {
+        if (!ready) { pendingFiles.AddRange(files); return; }
+        var paths = notes.Accept(files);
+        if (paths.Length == 0) return;
+        web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { command = "open", paths }));
+    }
+
+    private void Changed(object sender, EventArgs e)
+    {
+        if (IsDisposed || closed || Interlocked.Exchange(ref changePending, 1) != 0) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                Interlocked.Exchange(ref changePending, 0);
+                if (ready && !closed && !IsDisposed)
+                    web.CoreWebView2.PostWebMessageAsJson("""{"command":"changed"}""");
+            });
+        }
+        catch (InvalidOperationException) { Interlocked.Exchange(ref changePending, 0); }
+    }
+
+    private bool Watch(string path)
+    {
+        watcher?.Dispose();
+        try
+        {
+            watcher = new FileSystemWatcher(path) { IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
+            watcher.Changed += Changed;
+            watcher.Created += Changed;
+            watcher.Deleted += Changed;
+            watcher.Renamed += Changed;
+            watcher.Error += Changed;
+            watcher.EnableRaisingEvents = true;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        { return false; }
+    }
+
+    private object Activate(string? selected, bool restore, string[]? opened = null)
     {
         Folder? folder = null;
         if (restore)
@@ -189,13 +239,23 @@ internal sealed class MainWindow : Form
         current = folder;
         currentId = id;
         return new { name = new DirectoryInfo(id).Name, id, token = folder.Token,
-            sample, workspaces = paths, state };
+            sample, workspaces = paths, state, watching = Watch(folder.Root), insensitive = true, opened };
+    }
+
+    private Settings ApplyZoom(Settings prefs)
+    {
+        if (prefs.Zoom is >= 70 and <= 180) web.ZoomFactor = prefs.Zoom.Value / 100.0;
+        return prefs;
     }
 
     private async Task<object?> Dispatch(Request message)
     {
         switch (message.Action)
         {
+            case "pdf":
+            case "print":
+                return await OpenNotes.Print(web.CoreWebView2, this, message,
+                    testing ? Path.Combine(data, "test.pdf") : null);
             case "darkTitleBar" when message.Enabled is bool dark:
                 SetWindowTheme(dark);
                 return true;
@@ -230,25 +290,47 @@ internal sealed class MainWindow : Form
         await disk.WaitAsync();
         try
         {
-            if (message.Action == "preferences") return await Task.Run(config.Prepare);
+            if (message.Action == "preferences") return ApplyZoom(await Task.Run(config.Prepare));
             if (message.Action == "migrate" && message.Prefs != null && message.States != null)
-                return await Task.Run(() => config.Migrate(message.Prefs, message.States));
+                return ApplyZoom(await Task.Run(() => config.Migrate(message.Prefs, message.States)));
             if (message.Action == "savePreferences" && message.Prefs != null)
             {
                 await Task.Run(() => config.Update(s => s.Apply(message.Prefs)));
+                ApplyZoom(message.Prefs);
                 return true;
             }
             if (message.Action is "start" or "pick" or "sample")
             {
-                var result = await Task.Run(() => Activate(selected, message.Action == "start"));
+                string[]? opened = null;
+                if (message.Action == "start")
+                {
+                    if (config.Preferences.OpenFiles is { } stored)
+                        notes.Restore(stored.Values.SelectMany(paths => paths));
+                    opened = notes.Accept(pendingFiles);
+                    pendingFiles.Clear();
+                }
+                var result = await Task.Run(() => Activate(selected, message.Action == "start", opened));
                 ready = true;
+                if (pendingFiles.Count > 0) BeginInvoke(() => { OpenFiles(pendingFiles); pendingFiles.Clear(); });
                 return result;
             }
             var folder = current ?? throw new IOException("请先打开文件夹。");
             if (message.Token != folder.Token) throw new IOException("已切换文件夹。");
             if (message.Action == "saveWorkspace" && message.State is { } state && state.Path == currentId)
             {
-                await Task.Run(() => config.SaveState(state));
+                var granted = state.Tabs?.Where(notes.Contains).ToArray();
+                await Task.Run(() =>
+                {
+                    if (granted != null && (granted.Length > 0 || config.Preferences.OpenFiles?.ContainsKey(state.Path) == true))
+                        config.Update(settings =>
+                        {
+                            var scopes = settings.OpenFiles ?? [];
+                            if (granted.Length > 0) scopes[state.Path] = granted;
+                            else scopes.Remove(state.Path);
+                            return settings with { OpenFiles = scopes };
+                        });
+                    config.SaveState(state);
+                });
                 return true;
             }
             if (message.Action == "forget") return config.Forget(message.Path);
@@ -259,6 +341,8 @@ internal sealed class MainWindow : Form
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 { throw new IOException("无法打开这个目录，请检查位置或访问权限。", e); }
             }
+            if (Path.IsPathFullyQualified(message.Path) && message.Action != "reveal")
+                return notes.Perform(message);
             if (message.Action == "copyPath")
             {
                 Clipboard.SetText(folder.Resolve(message.Path));
@@ -266,7 +350,7 @@ internal sealed class MainWindow : Form
             }
             if (message.Action == "reveal")
             {
-                var file = folder.Resolve(message.Path);
+                var file = Path.IsPathFullyQualified(message.Path) ? notes.Resolve(message.Path) : folder.Resolve(message.Path);
                 Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = false });
                 return true;
             }
@@ -282,6 +366,12 @@ internal sealed class MainWindow : Form
         try { request = JsonSerializer.Deserialize<Request>(args.WebMessageAsJson, JsonSerializerOptions.Web); }
         catch (JsonException) { return; }
         if (request == null) return;
+        if (request.Action == "drop")
+        {
+            var paths = args.AdditionalObjects?.OfType<CoreWebView2File>().Select(file => file.Path).ToArray();
+            if (paths != null) BeginInvoke(() => OpenFiles(paths));
+            return;
+        }
         if (request.Action == "closed")
         {
             pendingClose?.TrySetResult(request.Saved);
@@ -403,7 +493,7 @@ internal sealed class MainWindow : Form
         var pair = await core.ExecuteScriptAsync("""
             (() => {
                 const rows = [...document.querySelectorAll('.root-files > div > .row > .file')];
-                const file = rows.find(b => !b.hasAttribute('aria-expanded'));
+                const file = rows.find(b => b.title === '备忘.txt');
                 const folder = rows.filter(b => b.hasAttribute('aria-expanded')).at(-1);
                 file.scrollIntoView({block:'center'});
                 const point = b => {
@@ -476,6 +566,48 @@ internal sealed class MainWindow : Form
         if (width != points[2].GetRawText()) throw new IOException("未能拖动图片右侧调整宽度。");
     }
 
+    private async Task TestDocuments(CoreWebView2 core)
+    {
+        async Task WaitFor(string expression)
+        {
+            for (var attempt = 0; attempt < 100; ++attempt)
+            {
+                if (await core.ExecuteScriptAsync(expression) == "true") return;
+                await Task.Delay(80);
+            }
+            var message = await core.ExecuteScriptAsync("document.querySelector('.problem,.toast')?.textContent");
+            throw new IOException($"检查失败 {expression}，界面提示 {message}");
+        }
+        if (Math.Abs(web.ZoomFactor - 1.3) > 0.01) throw new IOException("整窗缩放未生效。");
+        var extra = Path.Combine(data, "Only.md");
+        File.Copy(Path.Combine(SamplePath, "旅行手记", "京都秋色.jpg"), Path.Combine(data, "image.jpg"));
+        File.WriteAllText(extra, "# Standalone\n\n![image](image.jpg)\n\nTest text");
+        OpenFiles([extra]);
+        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='Standalone' && document.querySelector('.ProseMirror img')?.naturalWidth>0");
+        if (config.Paths.Length != 1) throw new IOException("打开单文件不应添加笔记空间。");
+        await core.ExecuteScriptAsync("window.znoteCommand('f')");
+        await WaitFor("!!document.querySelector('.find input')");
+        await core.ExecuteScriptAsync("""
+            (() => {
+                const input = document.querySelector('.find input');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Test');
+                input.dispatchEvent(new Event('input',{bubbles:true}));
+            })()
+            """);
+        await WaitFor("document.querySelector('.find small')?.textContent==='1 / 1'");
+        await core.ExecuteScriptAsync("document.querySelector('[aria-label=关闭查找]').click();document.querySelector('[aria-label=更多操作]').click()");
+        await WaitFor("!!document.querySelector('.menu')");
+        await core.ExecuteScriptAsync("[...document.querySelectorAll('.menu button')].find(b=>b.textContent.includes('PDF')).click()");
+        await WaitFor("!document.querySelector('.busy')");
+        var pdf = Path.Combine(data, "test.pdf");
+        if (!File.Exists(pdf) || !File.ReadAllBytes(pdf).AsSpan().StartsWith("%PDF-"u8))
+            throw new IOException("未生成单文件 PDF。");
+        await core.ExecuteScriptAsync("window.znoteCommand('w')");
+        await WaitFor("document.querySelectorAll('[role=tab]').length===1 && document.querySelector('.ProseMirror h1')?.textContent.includes('ZnoteCI')");
+        File.WriteAllText(Path.Combine(SamplePath, "changed.md"), "new");
+        await WaitFor("!!document.querySelector('.root-files [title=\"changed.md\"]')");
+    }
+
     // Run the published executable on a Windows runner with an isolated data directory.
     private async Task SelfTest(CoreWebView2 core)
     {
@@ -492,7 +624,7 @@ internal sealed class MainWindow : Form
             var settingsOnDisk = config.Preferences;
             if (settingsOnDisk is not { StorageVersion: 1, AutomaticUpdates: false, Zoom: 120, CheckedUpdates: 1700000000000 }
                 || config.State(SamplePath).Stars is not [] || config.State(config.Paths.Single()).Last != "测试.md"
-                || await core.ExecuteScriptAsync("document.querySelector('.work')?.style.getPropertyValue('--scale')") != "\"1.2\"")
+                || Math.Abs(web.ZoomFactor - 1.2) > 0.01)
                 throw new IOException("旧版设置或空间记录迁移失败。");
             await core.ExecuteScriptAsync("""
                 document.querySelector('.ProseMirror').dispatchEvent(new KeyboardEvent('keydown',
@@ -505,7 +637,7 @@ internal sealed class MainWindow : Form
                     const choice = menu?.querySelector('[aria-label="创建时间 新到旧"]');
                     if (!choice || choice.disabled || menu.querySelectorAll('button').length !== 6) return false;
                     choice.click();
-                    return document.querySelector('.work').style.getPropertyValue('--scale') === '1.3';
+                    return document.documentElement.style.getPropertyValue('--zoom') === '1.3';
                 })()
                 """);
             if (order != "true") throw new IOException("文件排序或文档缩放异常。");
@@ -558,6 +690,7 @@ internal sealed class MainWindow : Form
             await Task.Delay(100);
             await TestImage(core);
             await TestImageResize(core);
+            await TestDocuments(core);
             Close();
             return;
         }
@@ -566,6 +699,7 @@ internal sealed class MainWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        watcher?.Dispose();
         updates.Dispose();
         if (testing)
         {

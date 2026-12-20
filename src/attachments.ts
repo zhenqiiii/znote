@@ -21,7 +21,7 @@ export function attachmentDirectory(note: string, location: AttachmentLocation) 
   return path ? join(root, path) : root
 }
 
-function imageLink(note: string, target: string) {
+export function imageLink(note: string, target: string) {
   const source = parent(note).split('/').filter(Boolean)
   const parts = target.split('/')
   let shared = 0

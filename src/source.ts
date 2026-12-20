@@ -1,3 +1,4 @@
+import { sourceSearch } from './search'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -51,10 +52,13 @@ function language(path: string): Extension {
 }
 
 export function sourceEditor(element: HTMLElement, doc: LocalDoc) {
+  if (doc.source && doc.source.doc.toString() === doc.text)
+    return new EditorView({ parent: element, state: doc.source })
   return new EditorView({
     parent: element,
     doc: doc.text,
     extensions: [
+      sourceSearch,
       lineNumbers(),
       highlightActiveLineGutter(),
       history(),

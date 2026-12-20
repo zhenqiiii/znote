@@ -12,6 +12,9 @@ import {
   Copy,
   Ellipsis,
   FilePlus2,
+  FileDown,
+  Printer,
+  Search,
   FolderOpen,
   ListTree,
   PanelLeft,
@@ -21,10 +24,13 @@ import {
   Star,
   X,
 } from 'lucide-react'
-import { LocalDoc } from './document'
+import type { LocalDoc } from './document'
 import {
   base,
-  containsPath,
+  external,
+  localPath,
+  initialTitle,
+  notePath,
   duplicatePath,
   errorText,
   example,
@@ -37,7 +43,12 @@ import {
   type Folder,
 } from './files'
 import { FileDialog, type FilePrompt } from './FileDialog'
-import { requiresPreview } from './markdown'
+import { Session } from './session'
+import { Tabs } from './Tabs'
+import { applyMove, linkPlan, movedPath } from './links'
+import { type FindRequest, literal } from './search'
+import { printNote, renderedMatches } from './print'
+import { useFiles } from './useFiles'
 import { Pane } from './Pane'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
@@ -59,8 +70,6 @@ import './style.css'
 import './motion.css'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
-type History = { paths: string[]; index: number }
-const initial: History = { paths: [], index: -1 }
 
 function App() {
   const appearance = useAppearance()
@@ -71,9 +80,17 @@ function App() {
   const [attachments, setAttachments] = useState(defaultLocation)
   const [settings, setSettings] = useState<SettingsSection>()
   const resumeEditing = useRef(false)
-  const [doc, setDoc] = useState<LocalDoc>()
+  const [session, setSession] = useState<Session>()
+  const doc = session?.active
+  const [find, setFind] = useState<FindRequest>()
+  const [full, setFull] = useState(false)
+  const [confirmLinks, setConfirmLinks] = useState<{
+    files: string[]
+    dest: string
+    resolve: (ok: boolean) => void
+  }>()
   const [, redraw] = useReducer((v) => v + 1, 0)
-  const [history, nav] = useState(initial)
+  const history = { paths: session?.history ?? [], index: session?.index ?? -1 }
   const [dir, selectDir] = useState('')
   const [stars, setStars] = useState<string[]>([])
   const [refresh, refreshTree] = useReducer((v) => v + 1, 0)
@@ -93,6 +110,7 @@ function App() {
   const search = useRef<HTMLInputElement>(null)
   const timer = useRef<number | undefined>(undefined)
   const path = doc?.path || ''
+  const standalone = external(path)
   const favorite = stars.includes(path)
   const activeName = base(path)
   const folders = parent(path).split('/').filter(Boolean)
@@ -126,37 +144,27 @@ function App() {
   }
   const back = () => setSettings(undefined)
 
-  async function load(root: Folder, p: string) {
-    const data = await root.read(p)
-    const next = new LocalDoc(root, p, data, redraw, (file) => markSaved({ dir: parent(file) }))
-    if (next.mode === 'rich') {
-      try {
-        if (requiresPreview(next.text)) next.mode = 'preview'
-      } catch {
-        next.mode = 'source'
-      }
-    }
-    setDoc(next)
-    selectDir('')
-    setWorkspaceState(root, { last: p })
-  }
-
-  async function navigate(p: string, index?: number, force = false) {
-    if (!folder || !begin()) return
+  async function navigate(p: string, index?: number, force = false, find?: FindRequest) {
+    if (!session || !begin()) return
     try {
-      await doc?.uploads
-      if (!force && doc?.dirty && !(await doc.flush())) return
-      await load(folder, p)
-      if (index != null) nav({ ...history, index })
-      else if (p !== path) {
-        const paths = [...history.paths.slice(0, history.index + 1), p].slice(-80)
-        nav({ paths, index: paths.length - 1 })
+      const requested = session.get(p)
+      if (!force && !(await prepare())) return
+      if (requested) p = requested.path
+      if (force && doc?.dirty && !doc.error) return
+      const tab = await session.open(p, index, force)
+      if (find?.offset != null && tab.mode !== 'source') {
+        // Markdown-only matches (e.g. a link destination) have no rendered text.
+        const query = find.query!
+        const visible = renderedMatches(tab, query)
+        if (visible !== [...tab.text.matchAll(literal(query))].length) {
+          tab.capture?.()
+          tab.show('source')
+        }
       }
+      setFind(find)
+      selectDir('')
+      back()
     } catch (e) {
-      if (force) {
-        setDoc(undefined)
-        selectDir('')
-      }
       notify(errorText(e))
     } finally {
       end()
@@ -168,28 +176,24 @@ function App() {
     const area = document.querySelector<HTMLElement>('.work')
     if (area) area.inert = true
     try {
-      await doc?.uploads
-      if (doc?.dirty && !(await doc.flush())) return
+      if (!(await prepare(true))) return
+      session?.remember()
       await flushPreferences()
       const root = action === 'workspace' ? await folder?.reopen?.(savedPath) : await openFolder(action)
       if (!root) return
-      setFolder(root)
-      setDoc(undefined)
-      selectDir('')
-      nav(initial)
-      collapse(false)
+      const next = new Session(root, redraw, (file) => markSaved({ dir: parent(file) }))
+      const opened = (root.opened ?? []).map((p) => localPath(root, p))
       const state = workspaceState(root)
+      session?.dispose()
+      setSession(next)
+      setFolder(root)
+      selectDir('')
+      setFind(undefined)
       setAttachments(state.attachments ?? defaultLocation)
       setStars(state.stars ?? (root.sample ? ['工作记录/每周计划.md', '读书笔记/阅读清单.md'] : []))
-      const last = state.last ?? (root.sample ? example : '')
-      if (last) {
-        try {
-          await load(root, last)
-          nav({ paths: [last], index: 0 })
-        } catch {
-          // The previous file may be on a temporarily unavailable drive.
-        }
-      }
+      await next.restore(root.sample ? example : '', opened)
+      collapse(external(next.active?.path ?? ''))
+      if (opened.length && !next.get(opened.at(-1)!)) notify('无法打开所选笔记，请检查文件位置和访问权限。')
     } catch (e) {
       notify(errorText(e))
     } finally {
@@ -209,39 +213,117 @@ function App() {
   }
 
   const ask = (type: Action['type'], dest = dir || parent(path), p?: string) => {
+    if (type === 'file') return void createNote(external(dest) ? '' : dest)
     invalid('')
     dialog({ type, dir: dest, path: p })
   }
 
-  // Only rewrite paths on a component boundary: moving "周报" must leave "周报归档" alone.
-  async function updatePaths(root: Folder, source: string, destination?: string) {
-    const rewrite = (p: string) => {
-      if (!containsPath(source, p)) return p
-      return destination ? destination + p.slice(source.length) : ''
+  async function createNote(target: string) {
+    if (!folder || !session || !begin()) return
+    try {
+      if (!(await prepare())) return
+      const name = await notePath(folder, target)
+      await folder.create(name, { text: '' })
+      session.unnamed.add(name)
+      await session.open(name)
+      selectDir('')
+      setFind(undefined)
+      refreshTree()
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
     }
-    const paths = history.paths.map(rewrite).filter(Boolean)
-    const before = history.paths.slice(0, history.index).filter((p) => rewrite(p)).length
-    const next = rewrite(path)
-    const index = !paths.length ? -1 : next ? before : Math.max(0, before - 1)
-    nav({ paths, index })
-    changeStars(stars.map(rewrite).filter(Boolean))
-    selectDir(rewrite(dir))
-    if (path === next) return
+  }
 
-    setDoc(undefined)
-    setWorkspaceState(root, { last: '' })
-    const open = next || paths[index]
-    if (open) {
-      try {
-        await load(root, open)
-      } catch (e) {
-        notify(errorText(e))
+  async function updatePaths(source: string, destination?: string, modified?: string[]) {
+    if (!session) return
+    const rewrite = (p: string) => movedPath(p, source, destination)
+    const updated = stars.map(rewrite).filter(Boolean)
+    if (updated.some((p, i) => stars[i] !== p) || updated.length !== stars.length) changeStars(updated)
+    await session.remap(source, destination, modified)
+    selectDir(rewrite(dir))
+    refreshTree()
+  }
+
+  // One plan is shared by drag, the move dialog, explicit rename and first-line naming.
+  async function relocate(source: string, dest: string, item?: Entry) {
+    if (!folder?.rename || !session) return false
+    const tab = session.get(source)
+    const version = tab?.savedVersion
+    const edits = await linkPlan(folder, source, dest)
+    if (tab?.dirty || tab?.composing || tab?.savedVersion !== version)
+      throw new Error('笔记有新的修改，本次操作已取消。')
+    const others = edits.filter((e) => e.path !== source).map((e) => e.path)
+    if (others.length) {
+      const agreed = await new Promise<boolean>((resolve) =>
+        setConfirmLinks({ files: others, dest, resolve }),
+      )
+      setConfirmLinks(undefined)
+      if (!agreed) return false
+    }
+    if (session.tabs.some((t) => t.dirty || t.composing) || tab?.savedVersion !== version)
+      throw new Error('笔记有新的修改，本次操作已取消。')
+    await applyMove(
+      folder,
+      edits,
+      () =>
+        item ? folder.manage!('move', item, dest, version) : folder.rename!(source, base(dest), version),
+      () =>
+        item ? folder.manage!('move', { ...item, path: dest }, source) : folder.rename!(dest, base(source)),
+    )
+    if (!item) session.unnamed.delete(source)
+    await updatePaths(
+      source,
+      dest,
+      edits.map((e) => e.next),
+    )
+    return true
+  }
+
+  async function prepare(all = false, auto = true) {
+    if (!session || !folder) return true
+    if (!(await (all ? session.flushAll() : session.flush()))) return false
+    if (auto && doc && session.unnamed.has(doc.path) && folder.rename) {
+      const title = initialTitle(doc.text)
+      if (title) {
+        const old = doc.path
+        try {
+          const dest = await notePath(folder, parent(old), title, old)
+          if (dest === old || !(await relocate(old, dest))) {
+            session.unnamed.delete(old)
+            session.remember()
+          }
+        } catch (error) {
+          if (doc.dirty || doc.composing) return false
+          session.unnamed.delete(old)
+          session.remember()
+          notify('已保留「' + base(old) + '」。' + errorText(error))
+        }
       }
+    }
+    return true
+  }
+  async function closeTab(tab: LocalDoc) {
+    if (!session || !begin()) return
+    try {
+      const ok = tab === doc ? await prepare() : await session.flush(tab)
+      if (!ok) {
+        session.visit(tab)
+        return
+      }
+      session.close(tab)
+      setFind(undefined)
+      if (session.active) await session.reload(session.active)
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
     }
   }
 
   async function manage(action: FileAction, item: Entry, destination?: string) {
-    if (!folder?.manage || !begin()) return
+    if (!folder?.manage || !session || !begin()) return
     invalid('')
     try {
       if (action === 'copyPath') {
@@ -249,15 +331,12 @@ function App() {
         notify('已复制路径')
         return
       }
-      if (doc) {
-        await doc.uploads
-        if (containsPath(item.path, path) && doc.dirty && !(await doc.flush())) {
-          setPrompt(undefined)
-          notify('当前笔记保存失败，操作已取消。')
-          return
-        }
+      if (!(await prepare(true, false))) {
+        setPrompt(undefined)
+        notify('当前笔记保存失败，操作已取消。')
+        return
       }
-      const version = item.path === path ? doc?.savedVersion : undefined
+      const version = session.get(item.path)?.savedVersion
       if (action === 'duplicate') {
         const copy = await duplicatePath(folder, item.path)
         await folder.manage(action, item, copy, version)
@@ -265,11 +344,14 @@ function App() {
         refreshTree()
         return
       }
-      await folder.manage(action, item, destination, version)
+      if (action === 'move' && destination) {
+        if (!(await relocate(item.path, destination, item))) return
+      } else {
+        await folder.manage(action, item, destination, version)
+        await updatePaths(item.path)
+      }
       setPrompt(undefined)
-      refreshTree()
       notify(destination ? '已移动到「' + (parent(destination) || rootName) + '」' : '已移到' + trashName)
-      await updatePaths(folder, item.path, destination)
     } catch (e) {
       if (prompt) invalid(errorText(e))
       else notify(errorText(e))
@@ -279,38 +361,41 @@ function App() {
   }
 
   async function submit(value: string, location?: string) {
-    if (!folder || !modal || !begin()) return
+    if (!folder || !session || !modal || !begin()) return
     const { type, path: old } = modal
     const target = location ?? modal.dir
     try {
       let name = value.trim()
-      if (!name || /[/:\0]/.test(name) || /^\.{1,2}$/.test(name))
-        throw new Error('请输入有效名称，不能包含斜杠或冒号。')
-      if (type === 'file' || ((type === 'rename' || type === 'copy') && isNote(old || path))) {
+      if (!name || /[\\/:*?"<>|\0]/.test(name) || /[. ]$/.test(name))
+        throw new Error('请输入有效名称，不能包含斜杠、冒号或特殊符号。')
+      if ((type === 'rename' || type === 'copy') && isNote(old || path)) {
         if (!/\.md$/i.test(name) && !(type === 'rename' && isNote(name))) name += '.md'
         if (name.toLowerCase() === '.md') throw new Error('请填写笔记名称。')
       }
       await doc?.uploads
-      if (type !== 'copy' && doc?.dirty && !(await doc.flush())) {
+      if (type !== 'copy' && !(await prepare(true, false))) {
         dialog(undefined)
         return
       }
       const dest = join(target, name)
       if (type === 'rename' && old && folder.rename) {
         if (dest === old) {
-          dialog(undefined)
-          return
-        }
-        await folder.rename(old, name)
-        await updatePaths(folder, old, dest)
+          session.unnamed.delete(old)
+          session.remember()
+        } else if (!(await relocate(old, dest))) return
       } else if (type === 'folder') {
         await folder.create(dest, { dir: true })
         selectDir(dest)
       } else {
-        await folder.create(dest, { text: type === 'copy' ? doc?.raw() : '' })
-        await load(folder, dest)
-        const paths = [...history.paths.slice(0, history.index + 1), dest]
-        nav({ paths, index: paths.length - 1 })
+        const text = doc?.raw() ?? ''
+        await folder.create(dest, { text })
+        if (doc?.dirty) {
+          if (text !== doc.raw()) throw new Error('副本已保存，当前笔记仍有新的修改。')
+          session.close(doc)
+        }
+        await session.open(dest)
+        selectDir('')
+        setFind(undefined)
       }
       refreshTree()
       dialog(undefined)
@@ -321,9 +406,47 @@ function App() {
     }
   }
 
-  const save = async () => {
-    if (doc && doc.data.kind === 'text' && (await doc.flush())) notify('已保存到本地')
+  const save = async (automatic = false) => {
+    if (!doc || doc.data.kind !== 'text' || !begin()) return
+    try {
+      if ((await prepare()) && !automatic) notify('已保存到本地')
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
+    }
   }
+
+  useEffect(() => {
+    if (
+      !doc ||
+      !session?.unnamed.has(path) ||
+      doc.dirty ||
+      doc.error ||
+      busy ||
+      modal ||
+      prompt ||
+      !initialTitle(doc.text)
+    )
+      return
+    const timer = setTimeout(() => {
+      if (!doc.dirty && !doc.composing) void save(true)
+    }, 500)
+    return () => clearTimeout(timer)
+  }, [doc, path, doc?.text, doc?.dirty, busy, modal, prompt])
+
+  async function output(action: 'pdf' | 'print') {
+    if (!doc || !begin()) return
+    try {
+      await doc.uploads
+      await printNote(doc, action)
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+  useFiles(session, lock, refreshTree, (p) => navigate(p), notify)
   useEffect(() => {
     const title = settings ? '设置' : activeName || rootName
     document.title = title ? title + ' · Znote' : 'Znote'
@@ -338,18 +461,25 @@ function App() {
     const command = (key: string) => {
       if (modal || lock.current || document.querySelector('dialog[open]')) return
       if (key === ',') return openSettings('files')
-      if (settings) {
+      if (settings && !isZoomKey(key)) {
         if (key === 's')
           return document.querySelector<HTMLFormElement>('.attachment-settings')?.requestSubmit()
         if (key === '[' || key === 'Escape') return back()
-        if (!['n', 'p', 'o'].includes(key)) return
+        if (!['n', 't', 'p', 'F', 'o'].includes(key)) return
         back()
       }
-      if (isZoomKey(key) && doc && doc.data.kind !== 'other') zoom.change(key)
+      if (isZoomKey(key)) zoom.change(key)
       if (key === 'o') void activate('pick')
-      if (key === 'n' && folder) ask('file')
+      if ((key === 'n' || key === 't') && folder) ask('file')
+      if (key === 'w' && doc) void closeTab(doc)
+      if (key === 'f' && doc?.data.kind === 'text') setFind({})
+      if ((key === 'next' || key === 'prev') && session && doc) {
+        const { tabs } = session
+        void navigate(tabs[(tabs.indexOf(doc) + (key === 'next' ? 1 : -1) + tabs.length) % tabs.length].path)
+      }
       if (key === 's') void save()
-      if (key === 'p') {
+      if (key === 'p' || key === 'F') {
+        setFull(key === 'F')
         collapse(false)
         requestAnimationFrame(() => {
           search.current?.focus()
@@ -367,33 +497,49 @@ function App() {
         return
       }
       if ((!e.metaKey && !e.ctrlKey) || e.isComposing || e.altKey) return
-      // Handle zoom before the editor can interpret the key as a formatting command.
-      if (isZoomKey(e.key)) e.stopPropagation()
-      else if (e.shiftKey || !['n', 'p', 's', 'o', '[', ']', ','].includes(e.key)) return
+      let key = e.key
+      if (
+        key === 'Tab' ||
+        key === 'PageUp' ||
+        key === 'PageDown' ||
+        (e.shiftKey && ['[', ']', '{', '}'].includes(key))
+      )
+        key =
+          key === 'PageUp' || key === '{' || key === '[' || (key === 'Tab' && e.shiftKey) ? 'prev' : 'next'
+      else if (e.shiftKey && key.toLowerCase() === 'f') key = 'F'
+      if (
+        !isZoomKey(e.key) &&
+        !['F', 'prev', 'next'].includes(key) &&
+        (e.shiftKey || !['n', 't', 'w', 'f', 'p', 's', 'o', '[', ']', ','].includes(key))
+      )
+        return
+      e.stopPropagation()
       e.preventDefault()
-      command(e.key)
+      command(key)
     }
     const close = async () => {
-      if (lock.current) return false
+      if (!begin()) return false
       const area = document.querySelector<HTMLElement>('.work')
       if (area) area.inert = true
       try {
-        await doc?.uploads
-        if (doc?.dirty && !(await doc.flush())) {
+        if (!(await prepare(true, false))) {
           back()
           return false
         }
+        session?.remember()
         await flushPreferences()
         return true
       } finally {
+        end()
         if (area) area.inert = false
       }
     }
     const unload = (e: BeforeUnloadEvent) => {
-      if (doc?.dirty) {
+      session?.remember()
+      if (session?.tabs.some((t) => t.dirty)) {
         e.preventDefault()
         e.returnValue = true
-        void doc.flush()
+        void session.flushAll()
       }
     }
     window.znoteCommand = command
@@ -443,7 +589,11 @@ function App() {
           key={folder.id}
           names={names}
           folder={folder}
-          active={path}
+          full={full}
+          setFull={setFull}
+          documents={session?.tabs ?? []}
+          jump={(p, request) => navigate(p, undefined, false, request)}
+          active={standalone ? '' : path}
           savedIn={savedIn}
           refresh={refresh}
           hidden={hidden}
@@ -457,7 +607,10 @@ function App() {
           showUpdate={updates.ready ? () => openSettings('updates') : undefined}
           collapsed={hide}
           collapse={() => collapse(true)}
-          refreshTree={refreshTree}
+          refreshTree={() => {
+            refreshTree()
+            if (doc) void session?.reload(doc)
+          }}
           star={star}
           stars={stars}
           create={(dir, type, path) => ask(type, dir, path)}
@@ -503,7 +656,7 @@ function App() {
             onClick={() => navigate(history.paths[history.index + 1], history.index + 1)}
           />
           <div className="crumbs" title={path} data-drag>
-            {folder && (
+            {folder && !standalone && (
               <span className="root-name" title={rootName}>
                 {rootName}
               </span>
@@ -529,7 +682,7 @@ function App() {
                   className={'save-text' + (doc.error ? ' failed' : '')}
                   title={'保存到本地 (' + shortcut('S') + ')'}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={save}
+                  onClick={() => void save()}
                 >
                   {doc.error ? <CircleAlert /> : doc.dirty ? <Save /> : <CheckCircle2 />}
                   <span>
@@ -537,13 +690,15 @@ function App() {
                   </span>
                 </button>
               )}
-              <Tool
-                icon={Star}
-                label={favorite ? '取消收藏' : '收藏'}
-                className={favorite ? 'starred' : ''}
-                onClick={() => star(path)}
-                size={18}
-              />
+              {!standalone && (
+                <Tool
+                  icon={Star}
+                  label={favorite ? '取消收藏' : '收藏'}
+                  className={favorite ? 'starred' : ''}
+                  onClick={() => star(path)}
+                  size={18}
+                />
+              )}
               {isNote(path) && doc.mode !== 'source' && (
                 <Tool
                   icon={ListTree}
@@ -563,17 +718,35 @@ function App() {
                 <Menu className="right" close={() => setMore(false)}>
                   {doc.data.kind === 'text' && (
                     <>
-                      <button onClick={save}>
+                      <button onClick={() => void save()}>
                         <Save />
                         保存<kbd>{shortcut('S')}</kbd>
                       </button>
-                      <button onClick={() => ask('copy', parent(path))}>
+                      <button onClick={() => ask('copy', standalone ? '' : parent(path))}>
                         <Copy />
                         另存副本
                       </button>
                     </>
                   )}
-                  {folder?.rename && (
+                  {doc.data.kind === 'text' && (
+                    <button onClick={() => setFind({})}>
+                      <Search />
+                      文内查找<kbd>{shortcut('F')}</kbd>
+                    </button>
+                  )}
+                  {isNote(path) && doc.data.kind === 'text' && (
+                    <>
+                      <button onClick={() => void output('pdf')}>
+                        <FileDown />
+                        导出 PDF
+                      </button>
+                      <button onClick={() => void output('print')}>
+                        <Printer />
+                        打印
+                      </button>
+                    </>
+                  )}
+                  {folder?.rename && !standalone && (
                     <button onClick={() => ask('rename', parent(path), path)}>
                       <Pencil />
                       重命名
@@ -581,7 +754,9 @@ function App() {
                   )}
                   <button
                     onClick={() => {
-                      void navigate(path)
+                      void (async () => {
+                        if (await session?.flush(doc)) await navigate(path, undefined, true)
+                      })()
                       refreshTree()
                     }}
                   >
@@ -599,8 +774,25 @@ function App() {
             </div>
           )}
         </div>
-        {doc ? (
+        {session && session.tabs.length > 0 && (
+          <Tabs
+            tabs={session.tabs}
+            active={doc}
+            open={navigate}
+            close={closeTab}
+            reorder={(tabs) => {
+              session.tabs = tabs
+              session.remember()
+              redraw()
+            }}
+            create={() => ask('file')}
+          />
+        )}
+        {doc && session ? (
           <Pane
+            remember={session.remember}
+            find={find}
+            closeFind={() => setFind(undefined)}
             key={doc.id}
             active={!settings}
             resumeEditing={resumeEditing.current}
@@ -608,7 +800,7 @@ function App() {
             open={navigate}
             notify={notify}
             refresh={refreshTree}
-            copy={() => ask('copy', parent(path))}
+            copy={() => ask('copy', standalone ? '' : parent(path))}
             discard={() => ask('discard')}
             outline={outline}
             closeOutline={() => showOutline(false)}
@@ -740,6 +932,24 @@ function App() {
               </footer>
             </form>
           )}
+        </Modal>
+      )}
+      {confirmLinks && (
+        <Modal title="同时更新其他笔记中的链接？" close={() => confirmLinks.resolve(false)}>
+          <p>
+            移动或重命名为「{confirmLinks.dest}」后，以下 {confirmLinks.files.length} 篇笔记需要修改相对路径。
+          </p>
+          <ul className="link-files">
+            {confirmLinks.files.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+          <footer>
+            <button onClick={() => confirmLinks.resolve(false)}>取消操作</button>
+            <button className="primary" onClick={() => confirmLinks.resolve(true)}>
+              继续并更新链接
+            </button>
+          </footer>
         </Modal>
       )}
     </div>

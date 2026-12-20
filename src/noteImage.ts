@@ -39,11 +39,12 @@ export function fillImage(el: HTMLImageElement, src: string, doc: LocalDoc) {
   el.removeAttribute('src')
   el.classList.add('missing')
   el.title ||= src
-  void resolveImage(doc.folder, doc.path, src)
+  return resolveImage(doc.folder, doc.path, src)
     .then((uri) => {
       if (uri) {
         el.src = uri
         el.classList.remove('missing')
+        return el.decode()
       }
     })
     .catch(() => {})

@@ -8,6 +8,7 @@
     'Microsoft YaHei',
     sans-serif;
   --bar: 58px;
+  --zoom: 1;
   color: var(--ink);
   background: var(--canvas);
   -webkit-font-smoothing: antialiased;
@@ -179,7 +180,7 @@ main[hidden] {
   margin: 7px 0 6px;
 }
 .mac .side-top {
-  margin-top: 29px;
+  margin-top: calc(29px / var(--zoom));
 }
 .vault {
   min-width: 0;
@@ -559,7 +560,7 @@ main[hidden] {
   border-bottom: 1px solid var(--edge);
 }
 .mac.collapsed .top {
-  padding-left: 90px;
+  padding-left: calc(90px / var(--zoom));
 }
 .crumbs {
   flex: 1;
@@ -740,7 +741,7 @@ main[hidden] {
   color: var(--body);
   /* Allow slanted glyphs when the system's Chinese font has no italic face. */
   font-synthesis: style;
-  font-size: calc(18px * var(--scale));
+  font-size: 18px;
   line-height: 1.8;
   font-weight: 500;
   letter-spacing: 0.012em;
@@ -1029,7 +1030,7 @@ main[hidden] {
 }
 .area .cm-editor {
   height: 100%;
-  font-size: calc(14px * var(--scale));
+  font-size: 14px;
   outline: none;
 }
 .area .cm-editor .cm-scroller {
@@ -1074,9 +1075,9 @@ main[hidden] {
 }
 .photo img {
   flex: none;
-  max-width: calc(100% * var(--scale));
-  max-height: calc(100% * var(--scale));
-  zoom: var(--scale);
+  max-width: calc(100% * var(--zoom));
+  max-height: calc(100% * var(--zoom));
+
   margin: auto;
   object-fit: contain;
 }
@@ -1443,8 +1444,7 @@ dialog .item-path {
 }
 @container main (max-width: 585px) {
   .status .encoding,
-  .modes button span,
-  .zoom .tool {
+  .modes button span {
     display: none;
   }
   .modes button:has(span),
@@ -1954,5 +1954,262 @@ dialog select {
   }
   .settings-content header {
     flex-wrap: wrap;
+  }
+}
+
+.tabs,
+.tabs [role='tablist'],
+.tab,
+.find > div {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.tabs {
+  flex: none;
+  padding: 3px 12px;
+  height: 38px;
+  border-bottom: 1px solid var(--edge);
+  color: var(--muted);
+}
+.tabs [role='tablist'] {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs [role='tablist']::-webkit-scrollbar {
+  display: none;
+}
+.tab {
+  flex: none;
+  max-width: min(215px, 55cqw);
+  height: 29px;
+  padding: 0 4px 0 10px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+.tab:hover {
+  background: var(--soft);
+}
+.tab.selected {
+  background: var(--selected);
+  color: var(--active);
+}
+.tab [role='tab'] {
+  min-width: 0;
+  height: 100%;
+  justify-content: flex-start;
+}
+.tab [role='tab']:hover {
+  background: none;
+}
+.tab span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.tab i {
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  flex: none;
+}
+.tab .tool {
+  height: 20px;
+  width: 20px;
+  opacity: 0.6;
+}
+.tab:hover .tool,
+.tab.selected .tool {
+  opacity: 1;
+}
+.tabs > .tool {
+  height: 27px;
+  width: 27px;
+}
+.find {
+  flex: none;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--edge);
+  padding: 5px 12px;
+  color: var(--text);
+  font-size: 13px;
+}
+.find > div {
+  max-width: 530px;
+  margin-left: auto;
+}
+.find > div + div {
+  margin-top: 5px;
+  padding-left: 31px;
+}
+.find input {
+  flex: 1;
+  min-width: 25px;
+  padding: 4px 9px;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+}
+.find input:focus {
+  border-color: var(--accent);
+}
+.find small {
+  min-width: 52px;
+  text-align: center;
+}
+.find .tool {
+  width: 28px;
+  height: 28px;
+}
+.find .tool[aria-pressed='true'] .lucide-chevron-right {
+  transform: rotate(90deg);
+}
+.find button:not(.tool) {
+  padding: 4px 10px;
+}
+.matches .name {
+  display: block;
+}
+.matches .snippet {
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.matches mark,
+.found {
+  background: var(--highlight);
+  color: var(--ink);
+  border-radius: 2px;
+}
+.current-hit {
+  background: #f3a743;
+  color: #261907;
+}
+::highlight(found) {
+  background-color: var(--highlight);
+  color: var(--ink);
+}
+::highlight(current-hit) {
+  background-color: #f3a743;
+  color: #261907;
+}
+.link-files {
+  max-height: 35vh;
+  overflow: auto;
+  color: var(--secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#print-note {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 16mm;
+  }
+  :root {
+    zoom: 1 !important;
+  }
+  :root,
+  body {
+    color-scheme: light;
+    display: block;
+    background: white;
+    height: auto;
+    overflow: visible;
+    margin: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body > :not(#print-note) {
+    display: none !important;
+  }
+  #print-note {
+    --body: #232625;
+    --ink: #202525;
+    --text: #414847;
+    --secondary: #596560;
+    --soft: #f3f5f4;
+    --edge: #e5e9e6;
+    --line: #d9dfdc;
+    --accent: #157968;
+    --active: #106d5d;
+    --quote-bg: #f4f6f5;
+    --highlight: #fff0af;
+    display: block;
+    padding: 0;
+    min-height: 0;
+    width: 100%;
+    font-size: 12pt;
+  }
+  #print-note img {
+    max-height: 220mm;
+    object-fit: contain;
+  }
+  #print-note pre {
+    white-space: pre-wrap;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+  #print-note table {
+    table-layout: fixed;
+    width: 100%;
+  }
+  #print-note :is(tr, blockquote, img, pre) {
+    break-inside: avoid;
+  }
+  #print-note :is(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+}
+
+@container main (max-width: 520px) {
+  .status > span:first-child {
+    display: none;
+  }
+  .status > span:nth-child(2):before {
+    display: none;
+  }
+  .status {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .writing-controls + .zoom {
+    padding-left: 4px;
+  }
+}
+@container main (max-width: 415px) {
+  .status > span {
+    display: none;
+  }
+  .top {
+    padding: 0 5px;
+  }
+  .top .tool {
+    width: 27px;
+  }
+  .find {
+    padding-inline: 6px;
+  }
+}
+@media (max-height: 380px) {
+  :root {
+    --bar: 40px;
+  }
+  .sidebar .side-top {
+    margin-bottom: 0;
+  }
+  .side-bottom {
+    height: 34px;
+  }
+  .tabs {
+    height: 32px;
+  }
+  .status {
+    height: 31px;
   }
 }

@@ -5,6 +5,11 @@ import WebKit
     private var window: NSWindow!
     private var web: WKWebView!
     private var folder: Folder?
+    private var watcher: FolderWatch?
+    private let printing = PrintJob()
+    private var notes = OpenNotes()
+    private var pendingFiles: [URL] = []
+
     private var token = ""
     private var closing = false
     private var ready = false
@@ -18,7 +23,9 @@ import WebKit
         menu()
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "znote")
-        web = WKWebView(frame: .zero, configuration: cfg)
+        let view = NoteWebView(frame: .zero, configuration: cfg)
+        view.openNotes = { [weak self] urls in self?.open(urls) }
+        web = view
         web.navigationDelegate = self
         web.uiDelegate = self
         web.underPageBackgroundColor = .windowBackgroundColor
@@ -41,6 +48,21 @@ import WebKit
                         allowingReadAccessTo: resources.appendingPathComponent("web"))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) { open(urls) }
+
+    private func open(_ urls: [URL]) {
+        guard ready else { pendingFiles.append(contentsOf: urls); return }
+        let paths = notes.accept(urls)
+        guard !paths.isEmpty else { return }
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('znote:open',{detail:paths}))",
+            arguments: ["paths": paths], in: nil, in: .page, completionHandler: nil)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func applyZoom(_ zoom: Int?) {
+        if let zoom, (70...180).contains(zoom) { web.pageZoom = Double(zoom) / 100 }
     }
 
     private func applyTheme(_ theme: String?) {
@@ -67,11 +89,14 @@ import WebKit
         app.addItem(withTitle: "隐藏 Znote", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Znote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = section("文件")
-        for (label, key) in [("新建笔记", "n"), ("打开文件夹…", "o"), ("保存", "s"), ("搜索文件", "p")] {
-            file.addItem(withTitle: label, action: #selector(command(_:)), keyEquivalent: key).target = self
+        for (label, key) in [("新建笔记", "n"), ("新建标签页", "t"), ("关闭标签页", "w"), ("打开文件夹…", "o"), ("保存", "s"), ("搜索文件", "p"), ("文内查找", "f"), ("全文搜索", "F")] {
+            let item = file.addItem(withTitle: label, action: #selector(command(_:)), keyEquivalent: key.lowercased())
+            item.target = self
+            item.representedObject = key
+            if key == "F" { item.keyEquivalentModifierMask = [.command, .shift] }
         }
         file.addItem(.separator())
-        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "")
         let edit = section("编辑")
         for (label, selector, key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),
             ("拷贝","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
@@ -94,7 +119,7 @@ import WebKit
     }
 
     @objc private func command(_ sender: NSMenuItem) {
-        web.callAsyncJavaScript("window.znoteCommand?.(key)", arguments: ["key": sender.keyEquivalent],
+        web.callAsyncJavaScript("window.znoteCommand?.(key)", arguments: ["key": sender.representedObject as? String ?? sender.keyEquivalent],
                                 in: nil, in: .page, completionHandler: nil)
     }
 
@@ -113,10 +138,14 @@ import WebKit
         let isSample = opened.root.path == data.sample.resolvingSymlinksInPath().standardizedFileURL.path
         let state = try payload(data.state(opened.root.path))
         let paths = try data.remember(opened.root.path, sample: isSample, restoring: restoring)
+        let sensitive = try? opened.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
         folder = opened
         token = UUID().uuidString
+        watcher = FolderWatch(opened.root) { [weak self] in
+            self?.web.evaluateJavaScript("window.dispatchEvent(new Event('znote:changed'))")
+        }
         return ["name": opened.root.lastPathComponent, "id": opened.root.path, "workspaces": paths, "state": state,
-                "token": token, "sample": isSample]
+                "token": token, "sample": isSample, "watching": watcher != nil, "insensitive": sensitive == false]
     }
 
     private func payload(_ value: some Encodable) throws -> Any {
@@ -138,19 +167,34 @@ import WebKit
             switch action {
             case "preferences":
                 let prefs = try data.prepare()
+                applyZoom(prefs.zoom)
                 if let frame = prefs.windowFrame { window.setFrame(from: frame) }
                 reply(try payload(prefs), nil)
             case "migrate":
-                reply(try payload(data.migrate(decode("prefs"), decode("states"))), nil)
+                let prefs = try data.migrate(decode("prefs"), decode("states"))
+                applyZoom(prefs.zoom)
+                reply(try payload(prefs), nil)
             case "savePreferences":
                 let patch: Settings = try decode("prefs")
                 try data.update { $0.apply(patch) }
+                applyZoom(patch.zoom)
                 if let theme = patch.theme { applyTheme(theme) }
                 reply(true, nil)
             case "saveWorkspace":
                 let patch: WorkspaceState = try decode("state")
                 guard req["token"] as? String == token, patch.path == folder?.root.path else {
                     throw NoteError("已切换笔记空间。")
+                }
+                if let tabs = patch.tabs {
+                    let granted = tabs.filter { notes.paths.contains($0) }
+                    let previous = try data.settings.openFiles?[patch.path] ?? []
+                    if previous != granted {
+                        try data.update { prefs in
+                            var scopes = prefs.openFiles ?? [:]
+                            scopes[patch.path] = granted.isEmpty ? nil : granted
+                            prefs.openFiles = scopes
+                        }
+                    }
                 }
                 try data.saveState(patch)
                 reply(true, nil)
@@ -166,12 +210,25 @@ import WebKit
                 guard updates.ready, !updates.restart, !closing else { throw NoteError("更新尚未就绪。") }
                 updates.scheduleRestart()
                 reply(true, nil)
+            case "pdf", "print":
+                DispatchQueue.main.async {
+                    do {
+                        try self.printing.run(self.web, name: req["name"] as? String ?? "笔记.pdf", pdf: action == "pdf", reply: reply)
+                    } catch { reply(nil, error.localizedDescription) }
+                }
             case "start":
-                ready = true
-                if let path = try data.settings.lastFolder, let target = try? data.resolve(path),
+                let prefs = try data.settings
+                notes.restore(prefs.openFiles?.values.flatMap { $0 } ?? [])
+                var result: Payload
+                if let path = prefs.lastFolder, let target = try? data.resolve(path),
                    let active = try? activate(target) {
-                    reply(active, nil)
-                } else { reply(try activate(sample(), restoring: true), nil) }
+                    result = active
+                } else { result = try activate(sample(), restoring: true) }
+                let paths = notes.accept(pendingFiles)
+                pendingFiles = []
+                result["opened"] = paths
+                ready = true
+                reply(result, nil)
             case "sample":
                 reply(try activate(sample()), nil)
             case "workspace", "forget":
@@ -208,6 +265,21 @@ import WebKit
             default:
                 guard let opened = folder, req["token"] as? String == token else {
                     throw NoteError("已切换文件夹，请重新打开文件。")
+                }
+                if let path = req["path"] as? String, path.hasPrefix("/") {
+                    let allowed = notes
+                    if action == "reveal" {
+                        NSWorkspace.shared.activateFileViewerSelecting([try notes.resolve(path)])
+                        reply(true, nil)
+                    } else {
+                        disk.async {
+                            do {
+                                let result = try allowed.perform(req)
+                                DispatchQueue.main.async { reply(result, nil) }
+                            } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+                        }
+                    }
+                    return
                 }
                 if action == "copyPath" {
                     let target = try opened.resolve(req["path"] as? String ?? "")

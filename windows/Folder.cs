@@ -11,7 +11,7 @@ internal sealed record Request(int Id, string Action, string Path = "", string? 
     Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null,
     string? Destination = null);
 
-internal sealed record Entry(string Path, bool Dir, long Modified, long Created);
+internal sealed record Entry(string Path, bool Dir, long Modified, long Created, bool Link = false);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
 
 internal sealed class Folder
@@ -20,6 +20,7 @@ internal sealed class Folder
     private const int ImageLimit = 24 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly string[] Images = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp"];
+    public static bool IsImage(string path) => Images.Contains(Path.GetExtension(path).ToLowerInvariant());
     private static readonly HashSet<string> Devices = new(StringComparer.OrdinalIgnoreCase)
         { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" };
     public string Root { get; }
@@ -72,7 +73,7 @@ internal sealed class Folder
             .Select(f => new Entry(path == "" ? f.Name : path + "/" + f.Name,
                 f is DirectoryInfo && !f.Attributes.HasFlag(FileAttributes.ReparsePoint),
                 new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
-                new DateTimeOffset(f.CreationTimeUtc).ToUnixTimeMilliseconds())).ToArray();
+                new DateTimeOffset(f.CreationTimeUtc).ToUnixTimeMilliseconds(), f.Attributes.HasFlag(FileAttributes.ReparsePoint))).ToArray();
 
     private static string Version(byte[] data) => Convert.ToBase64String(SHA256.HashData(data));
 
@@ -178,7 +179,7 @@ internal sealed class Folder
                 return true;
             case "rename" when path != "" && request.Name != null:
                 CheckName(request.Name);
-                var source = Resolve(path);
+                var source = request.Version == null ? Resolve(path) : ExistingItem(request);
                 var target = Resolve(path[..(path.LastIndexOf('/') + 1)] + request.Name, true);
                 if (Directory.Exists(source)) Directory.Move(source, target);
                 else File.Move(source, target);

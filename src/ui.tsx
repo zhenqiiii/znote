@@ -70,7 +70,8 @@ export function Menu({
       }
       const x = Math.max(8, Math.min(left, window.innerWidth - rect.width - 8))
       const y = Math.max(8, Math.min(top, window.innerHeight - rect.height - 8))
-      el.style.translate = `${x - rect.left}px ${y - rect.top}px`
+      const scale = Number(document.documentElement.style.zoom) || 1
+      el.style.translate = `${(x - rect.left) / scale}px ${(y - rect.top) / scale}px`
     }
     // The selection toolbar also moves on resize. Measure after it has moved.
     let frame = 0

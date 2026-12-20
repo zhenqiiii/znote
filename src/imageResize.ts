@@ -44,7 +44,8 @@ export function resizableImage(
     event.preventDefault()
     const handle = event.currentTarget as HTMLElement
     const rect = image.getBoundingClientRect()
-    const initial = Math.round(rect.width)
+    const scale = Number(document.documentElement.style.zoom) || 1
+    const initial = Math.round(rect.width / scale)
     const maximum = Math.max(initial, limit())
     const minimum = Math.min(minWidth, initial)
     const slope = handle.dataset.resizeHandle === 'right' ? 0 : rect.height / rect.width
@@ -56,7 +57,7 @@ export function resizableImage(
       const dx = e.clientX - event.clientX
       const dy = e.clientY - event.clientY
       // Project corner movement onto the diagonal. A side drag uses only the horizontal distance.
-      const delta = (dx + slope * dy) / (1 + slope * slope)
+      const delta = (dx + slope * dy) / (1 + slope * slope) / scale
       const value = Math.max(minimum, Math.min(maximum, Math.round(initial + delta)))
       if (value === next) return
       next = value

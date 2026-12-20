@@ -1,3 +1,6 @@
+import type { LocalDoc } from './document'
+import { literal, type FindRequest } from './search'
+import { filesIn } from './links'
 import { revealLabel, shortcut } from './platform'
 import { useEffect, useState, useRef, type MouseEvent, type RefObject } from 'react'
 import {
@@ -10,6 +13,7 @@ import {
   FileCode2,
   FileJson,
   FilePlus2,
+  FileSearch,
   FileText,
   FileType,
   Folder as FolderIcon,
@@ -63,6 +67,10 @@ type Tree = {
   drag: ReturnType<typeof useTreeDrag>['start']
 }
 type Props = {
+  full: boolean
+  setFull: (full: boolean) => void
+  documents: LocalDoc[]
+  jump: (path: string, find: FindRequest) => void
   names: WorkspaceNames
   savedIn?: { dir: string }
   folder: Folder
@@ -187,6 +195,18 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
   )
 }
 
+type Result = { path: string; offset?: number; snippet?: string }
+
+function Highlighted({ text, query }: { text: string; query: string }) {
+  return (
+    <>
+      {text
+        .split(new RegExp('(' + literal(query).source + ')', 'iu'))
+        .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
+    </>
+  )
+}
+
 function Matches({
   folder,
   rootName,
@@ -195,68 +215,122 @@ function Matches({
   choose,
   context,
   drag,
+  full,
+  documents,
 }: {
   folder: Folder
   rootName: string
   query: string
   hidden: boolean
-  choose: (p: string) => void
+  choose: (r: Result) => void
   context: Tree['context']
   drag: Tree['drag']
+  full: boolean
+  documents: LocalDoc[]
 }) {
-  const [results, setResults] = useState<string[]>([])
+  const [results, setResults] = useState<Result[]>([])
   const [done, setDone] = useState(false)
+  const [skipped, setSkipped] = useState(0)
+  const [limit, setLimit] = useState(80)
+  const q = query.trim()
   useEffect(() => {
-    let stop = false
+    const controller = new AbortController()
+    const { signal } = controller
     setDone(false)
+    setSkipped(0)
+    setLimit(80)
+    setResults([])
     const search = async () => {
-      const queue = ['']
-      const matches: string[] = []
-      const q = query.trim().toLocaleLowerCase()
-      for (let i = 0; i < queue.length && !stop && matches.length < 100; i++) {
-        const rows = await folder.list(queue[i], hidden).catch(() => [])
-        for (const { dir, path } of rows) {
-          if (dir) {
-            if (!['.git', 'node_modules', '.venv'].includes(base(path))) queue.push(path)
-          } else if (path.toLocaleLowerCase().includes(q) && matches.length < 100) matches.push(path)
-        }
-        if (!stop && i % 15 === 0) setResults([...matches])
+      const matches: Result[] = []
+      let last = 0
+      const skip = () => {
+        if (!signal.aborted) setSkipped((v) => v + 1)
       }
-      if (!stop) {
+      const re = literal(q)
+      for await (const path of filesIn(folder, full || hidden, signal, skip)) {
+        if (full) {
+          if (!isNote(path)) continue
+          try {
+            const tab = documents.find((d) => d.path === path && d.dirty)
+            const file = tab ? undefined : await folder.read(path)
+            if (signal.aborted) return
+            const text =
+              tab?.text ??
+              (file?.kind === 'text'
+                ? file.content.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
+                : undefined)
+            if (text === undefined) {
+              skip()
+              continue
+            }
+            let end = -1
+            for (const hit of text.matchAll(re)) {
+              const offset = hit.index!
+              if (offset < end) continue
+              const left = Math.max(0, offset - 20)
+              const start = left + text.slice(left, offset).lastIndexOf('\n') + 1
+              const after = offset + q.length
+              const newline = text.slice(after, after + 32).indexOf('\n')
+              end = after + (newline < 0 ? 32 : newline)
+              matches.push({ path, offset, snippet: text.slice(start, end) })
+            }
+          } catch {
+            skip()
+          }
+        } else if (path.toLocaleLowerCase().includes(q.toLocaleLowerCase())) matches.push({ path })
+        if (!signal.aborted && performance.now() - last > 120) {
+          last = performance.now()
+          setResults([...matches])
+        }
+      }
+      if (!signal.aborted) {
         setResults(matches)
         setDone(true)
       }
     }
-    const timer = setTimeout(search, 120)
+    const timer = setTimeout(search, 140)
     return () => {
-      stop = true
+      controller.abort()
       clearTimeout(timer)
     }
-  }, [folder, query, hidden])
+  }, [folder, q, hidden, full, documents])
   return (
     <div className="matches">
       <small>
-        {done ? (results.length === 100 ? '前 100 个结果' : results.length + ' 个结果') : '正在搜索…'}
+        {done ? results.length + ' 个结果' : '正在搜索…'}
+        {skipped > 0 ? '，跳过 ' + skipped + ' 个无法读取的项目' : ''}
       </small>
-      {results.map((path) => (
-        <button
-          key={path}
-          title={path}
-          onPointerDown={(e) => drag(e, { path, dir: false })}
-          onClick={() => choose(path)}
-          onContextMenu={(e) => context(e, { path, dir: false })}
-        >
-          <FileIcon path={path} />
-          <div>
-            <FileName path={path} />
-            <small>{parent(path) || rootName}</small>
-          </div>
-        </button>
-      ))}
+      {results.slice(0, limit).map((result) => {
+        const { path, offset, snippet } = result
+        return (
+          <button
+            key={path + ':' + offset}
+            title={path}
+            onPointerDown={(e) => drag(e, { path, dir: false })}
+            onClick={() => choose(result)}
+            onContextMenu={(e) => context(e, { path, dir: false })}
+          >
+            <FileIcon path={path} />
+            <div>
+              <span className="name">
+                <Highlighted text={base(path)} query={q} />
+              </span>
+              <small>
+                <Highlighted text={parent(path) || rootName} query={q} />
+              </small>
+              {snippet && (
+                <span className="snippet">
+                  <Highlighted text={snippet} query={q} />
+                </span>
+              )}
+            </div>
+          </button>
+        )
+      })}
+      {limit < results.length && <button onClick={() => setLimit(limit + 80)}>显示更多</button>}
     </div>
   )
 }
-
 export function Sidebar(props: Props) {
   const { folder, active, refresh, hidden, defaultDir, search, stars, selectDir } = props
   const [folders, setFolders] = useState(new Set<string>())
@@ -351,10 +425,19 @@ export function Sidebar(props: Props) {
         <Tool label="收起侧边栏" icon={PanelLeft} onClick={props.collapse} size={18} />
       </div>
       <div className="search">
-        <Search size={16} />
+        <Tool
+          icon={props.full ? FileSearch : Search}
+          size={16}
+          label={props.full ? '切换到文件名搜索' : '全文搜索'}
+          on={props.full}
+          onClick={() => {
+            props.setFull(!props.full)
+            search.current?.focus()
+          }}
+        />
         <input
-          aria-label="搜索文件"
-          placeholder="搜索文件"
+          aria-label={props.full ? '全文搜索' : '搜索文件'}
+          placeholder={props.full ? '搜索笔记正文' : '搜索文件'}
           value={query}
           ref={search}
           onChange={(e) => setQuery(e.target.value)}
@@ -370,7 +453,7 @@ export function Sidebar(props: Props) {
         {query ? (
           <Tool size={14} icon={X} label="清空搜索" onClick={() => setQuery('')} />
         ) : (
-          <kbd>{shortcut('P')}</kbd>
+          <kbd>{props.full ? shortcut('Shift+F') : shortcut('P')}</kbd>
         )}
       </div>
       <div
@@ -389,9 +472,12 @@ export function Sidebar(props: Props) {
             rootName={props.names.label(folder)}
             query={query}
             hidden={hidden}
-            choose={(path) => {
+            full={props.full}
+            documents={props.documents}
+            choose={({ path, offset }) => {
               setQuery('')
-              props.open(path)
+              if (offset == null) props.open(path)
+              else props.jump(path, { query: query.trim(), offset })
             }}
           />
         ) : (

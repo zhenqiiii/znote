@@ -55,8 +55,9 @@ export function SelectionBar({
       const bounds = area.getBoundingClientRect()
       if (box.bottom <= bounds.top || box.top >= bounds.bottom || !box.width) return hide()
 
-      const width = el.offsetWidth
-      const height = el.offsetHeight
+      const scale = Number(document.documentElement.style.zoom) || 1
+      const width = el.offsetWidth * scale
+      const height = el.offsetHeight * scale
       const anchor = box.left + box.width / 2
       const minX = Math.max(8, Math.min(bounds.left + 8, window.innerWidth - width - 8))
       const x = clamp(anchor - width / 2, minX, Math.min(window.innerWidth, bounds.right) - width - 8)
@@ -64,9 +65,9 @@ export function SelectionBar({
       const below = box.bottom + 10
       const flip = above < 34 && below + height < bounds.bottom
       const y = Math.round(flip ? below : Math.max(34, above))
-      el.style.left = Math.round(x) + 'px'
-      el.style.top = y + 'px'
-      el.style.setProperty('--tip', clamp(anchor - x, 16, width - 16) + 'px')
+      el.style.left = Math.round(x / scale) + 'px'
+      el.style.top = y / scale + 'px'
+      el.style.setProperty('--tip', clamp(anchor - x, 16, width - 16) / scale + 'px')
       el.dataset.open = flip ? 'below' : 'above'
       // Keep open menus on the roomier side as the selection scrolls.
       const roomBelow = window.innerHeight - y - height
@@ -101,7 +102,7 @@ export function SelectionBar({
     resize.observe(el)
     // A short note fills the pane even when zoom moves the selected line.
     const zoom = new MutationObserver(schedule)
-    zoom.observe(area.closest('.work')!, { attributes: true, attributeFilter: ['style'] })
+    zoom.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     editor.on('transaction', schedule)
     editor.on('selectionUpdate', changed)
     editor.on('focus', changed)

@@ -9,7 +9,7 @@ namespace Znote;
 
 internal sealed record Settings(int? StorageVersion = null, string? LastFolder = null, bool? AutomaticUpdates = null,
     string? WindowFrame = null, bool? Hidden = null, double? Width = null, int? Zoom = null, long? CheckedUpdates = null,
-    Dictionary<string, string>? WorkspaceNames = null, string? Theme = null)
+    Dictionary<string, string>? WorkspaceNames = null, string? Theme = null, Dictionary<string, string[]>? OpenFiles = null)
 {
     // Editor messages cannot change the root, update policy or migration state.
     public Settings Apply(Settings patch) => this with
@@ -24,8 +24,10 @@ internal sealed record Settings(int? StorageVersion = null, string? LastFolder =
 }
 
 internal sealed record AttachmentLocation(string Anchor, string Path);
+internal sealed record ReadingPosition(string Mode, double Scroll, int Cursor, int Block);
 internal sealed record WorkspaceState(string Path, string[]? Stars = null, string? Last = null, string? Sort = null,
-    AttachmentLocation? Attachments = null);
+    AttachmentLocation? Attachments = null, string[]? Tabs = null, string[]? Unnamed = null,
+    Dictionary<string, ReadingPosition>? Positions = null);
 
 internal sealed class AppData(string directory)
 {
@@ -128,7 +130,10 @@ internal sealed class AppData(string directory)
             Stars = patch.Stars ?? current.Stars,
             Last = patch.Last ?? current.Last,
             Sort = patch.Sort ?? current.Sort,
-            Attachments = patch.Attachments ?? current.Attachments
+            Attachments = patch.Attachments ?? current.Attachments,
+            Tabs = patch.Tabs ?? current.Tabs,
+            Unnamed = patch.Unnamed ?? current.Unnamed,
+            Positions = patch.Positions ?? current.Positions
         });
     }
 

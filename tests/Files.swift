@@ -62,6 +62,8 @@ import Foundation
         try old.update { $0.automaticUpdates = true; $0.zoom = 90 }
         try old.saveState(WorkspaceState(path: a, sort: "modified-desc"))
         try old.saveState(WorkspaceState(path: a, attachments: AttachmentLocation(anchor: "workspace", path: "资料/图片")))
+        try old.saveState(WorkspaceState(path: a, tabs: ["研究.md", "计划.md"], unnamed: ["计划.md"],
+            positions: ["研究.md": ReadingPosition(mode:"rich", scroll:313.5, cursor:21, block:3)]))
         try old.saveState(WorkspaceState(path: a, stars: []))
         _ = try old.forget(b)
         let fresh = AppData(directory: old.directory)
@@ -82,6 +84,8 @@ import Foundation
         assert(newState.sort == "modified-desc" && second.sort == nil)
         assert(newState.attachments?.anchor == "workspace" && newState.attachments?.path == "资料/图片")
         assert(second.attachments == nil)
+        assert(newState.tabs == ["研究.md", "计划.md"] && newState.positions?["研究.md"]?.scroll == 313.5)
+        assert(newState.positions?["研究.md"]?.cursor == 21 && newState.unnamed == ["计划.md"])
         assert(!defaults.bool(forKey: "automaticUpdates") && defaults.stringArray(forKey: "workspaces") == [a,b])
         let damaged = old.directory.appendingPathComponent("settings.json")
         try Data("{".utf8).write(to: damaged)
@@ -183,6 +187,9 @@ import Foundation
         assert(permissions == 0o750, "Permissions changed to " + String(permissions))
         try Data("外部修改".utf8).write(to:file)
         expectFailure("conflict") { _ = try folder.write(path,text:"stale",version:next) }
+        expectFailure("stale rename") {
+            _ = try folder.perform(["action":"rename","path":path,"name":"忽略.md","version":next])
+        }
         let newer = try folder.read(path)
         assert(newer["content"] as? String == "外部修改")
         _ = try folder.perform(["action":"rename","path":path,"name":"保留.md"])

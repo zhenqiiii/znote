@@ -64,6 +64,7 @@ struct Folder: Sendable {
             let name = child.lastPathComponent
             var entry: Payload = ["path": path.isEmpty ? name : path + "/" + name,
                                   "dir": props?.isDirectory == true && props?.isSymbolicLink != true]
+            if props?.isSymbolicLink == true { entry["link"] = true }
             if let date = props?.creationDate { entry["created"] = date.timeIntervalSince1970 * 1000 }
             if let date = props?.contentModificationDate { entry["modified"] = date.timeIntervalSince1970 * 1000 }
             return entry
@@ -157,6 +158,9 @@ struct Folder: Sendable {
         case "rename":
             guard !path.isEmpty, let name = request["name"] as? String, !name.contains("/") else { break }
             let source = try resolve(path)
+            if let version = request["version"] as? String {
+                _ = try existingItem(path, directory: false, version: version)
+            }
             let parent = (path as NSString).deletingLastPathComponent
             let to = try resolve(parent.isEmpty ? name : parent + "/" + name, new: true)
             try fm.moveItem(at: source, to: to)

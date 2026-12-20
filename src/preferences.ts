@@ -1,4 +1,5 @@
 import { native } from './platform'
+import type { Mode } from './document'
 import type { Folder } from './files'
 import type { AttachmentLocation } from './attachments'
 
@@ -12,7 +13,11 @@ type Preferences = {
   checkedUpdates?: number
   workspaceNames?: Record<string, string>
 }
+export type ReadingPosition = { mode: Mode; scroll: number; cursor: number; block: number }
 export type WorkspaceState = {
+  tabs?: string[]
+  unnamed?: string[]
+  positions?: Record<string, ReadingPosition>
   stars?: string[]
   last?: string
   sort?: string
@@ -59,6 +64,13 @@ function localState(path: string): WorkspaceState {
   const sort = readLocal('sort:' + path)
   const attachments = readLocal('attachments:' + path) as AttachmentLocation | undefined
   const state: WorkspaceState = {}
+  for (const key of ['tabs', 'unnamed'] as const) {
+    const items = readLocal(key + ':' + path)
+    if (Array.isArray(items)) state[key] = items.filter((item) => typeof item === 'string')
+  }
+  const positions = readLocal('positions:' + path)
+  if (positions && typeof positions === 'object' && !Array.isArray(positions))
+    state.positions = positions as WorkspaceState['positions']
   if (Array.isArray(stars)) state.stars = stars.filter((item) => typeof item === 'string')
   if (typeof last === 'string') state.last = last
   if (typeof sort === 'string') state.sort = sort
@@ -147,6 +159,7 @@ export function setPreferences(prefs: Preferences) {
 }
 
 export function setWorkspaceState(folder: Folder, patch: WorkspaceState) {
+  folder.state = { ...folder.state, ...patch }
   return save(
     { action: 'saveWorkspace', token: folder.token, state: { path: folder.id, ...patch } },
     patch,

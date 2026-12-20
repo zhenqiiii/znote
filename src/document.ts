@@ -1,3 +1,6 @@
+import type { Editor } from '@tiptap/core'
+import type { EditorState } from '@codemirror/state'
+import type { ReadingPosition } from './preferences'
 import { type FileData, type Folder, errorText, isNote } from './files'
 
 export type Mode = 'rich' | 'source' | 'preview'
@@ -14,6 +17,28 @@ export class LocalDoc {
   private timer?: number
   private pending?: Promise<boolean>
   uploads = Promise.resolve()
+  upload?: (file: File) => void
+  rich?: { editor: Editor; text: string }
+  source?: EditorState
+  position?: ReadingPosition
+  capture?: () => void
+  limited = false
+  missing = false
+  composing = false
+  focus = false
+
+  dispose() {
+    clearTimeout(this.timer)
+    this.rich?.editor.destroy()
+    this.rich = undefined
+    this.source = undefined
+  }
+
+  conflict(reason: string) {
+    clearTimeout(this.timer)
+    this.error = reason
+    this.change()
+  }
 
   constructor(
     readonly folder: Folder,
@@ -45,7 +70,7 @@ export class LocalDoc {
 
   edit = (text: string) => {
     this.text = text
-    if (!this.dirty) this.error = ''
+    if (!this.dirty && !this.missing) this.error = ''
     clearTimeout(this.timer)
     if (!this.error && this.dirty) this.timer = window.setTimeout(() => void this.flush(), 720)
     this.change()
@@ -62,6 +87,7 @@ export class LocalDoc {
     clearTimeout(this.timer)
     if (this.pending) return this.pending
     if (!this.dirty) {
+      if (this.missing) return true
       this.error = ''
       this.change()
       return true

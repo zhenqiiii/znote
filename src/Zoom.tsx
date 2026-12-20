@@ -1,5 +1,6 @@
 import { Minus, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { native } from './platform'
+import { useLayoutEffect, useState } from 'react'
 import { preference, setPreferences } from './preferences'
 import { Tool } from './ui'
 
@@ -13,6 +14,12 @@ export function isZoomKey(key: string) {
 
 export function useZoom() {
   const [level, setLevel] = useState(() => preference('zoom', 100))
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--zoom', String(level / 100))
+    // The desktop hosts zoom the web view so pointer coordinates and native popups stay aligned.
+    if (!native) root.style.zoom = String(level / 100)
+  }, [level])
   const change = (key: '+' | '=' | '-' | '0') => {
     // Preference changes are synchronous even when several keystrokes share a render.
     const current = preference('zoom', 100)

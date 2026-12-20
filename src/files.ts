@@ -1,6 +1,6 @@
 import { native as host } from './platform'
 import type { WorkspaceState } from './preferences'
-export type Entry = { path: string; dir: boolean; modified?: number; created?: number }
+export type Entry = { path: string; dir: boolean; link?: boolean; modified?: number; created?: number }
 export type FileAction = 'trash' | 'move' | 'duplicate' | 'copyPath'
 export type FileData =
   | { kind: 'text'; content: string; version: string; size: number }
@@ -11,6 +11,9 @@ export type Folder = {
   id: string
   sample: boolean
   token?: string
+  opened?: string[]
+  watching?: boolean
+  insensitive?: boolean
   state?: WorkspaceState
   workspaces?: string[]
   reopen?(path: string): Promise<Folder>
@@ -19,7 +22,7 @@ export type Folder = {
   read(path: string): Promise<FileData>
   write(path: string, text: string, version: string): Promise<string>
   create(path: string, data: { dir?: boolean; text?: string; image?: string }): Promise<void>
-  rename?(path: string, name: string): Promise<void>
+  rename?(path: string, name: string, version?: string): Promise<void>
   manage?(action: FileAction, item: Entry, destination?: string, version?: string): Promise<void>
   reveal?(path: string): Promise<void>
 }
@@ -41,6 +44,13 @@ declare global {
   }
 }
 
+export const external = (path: string) => /^(?:[a-z]:)?\//i.test(path)
+export function localPath(folder: Folder, path: string) {
+  const root = folder.id.replaceAll('\\', '/').replace(/\/$/, '') + '/'
+  return (folder.insensitive ? path.toLowerCase().startsWith(root.toLowerCase()) : path.startsWith(root))
+    ? path.slice(root.length)
+    : path
+}
 export const base = (path: string) => path.split('/').pop() || ''
 export const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 export const join = (dir: string, name: string) => (dir ? dir + '/' + name : name)
@@ -50,6 +60,38 @@ export const isImage = (path: string) => /\.(jpe?g|gif|png|bmp|webp|avif)$/i.tes
 export const example = '旅行手记/京都散步计划.md'
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export const containsPath = (dir: string, path: string) => path === dir || path.startsWith(dir + '/')
+
+export async function notePath(folder: Folder, dir: string, title = '未命名笔记', exclude?: string) {
+  const taken = new Set(
+    (await folder.list(dir, true))
+      .filter((e) => e.path !== exclude)
+      .map((e) => base(e.path).normalize().toLowerCase()),
+  )
+  let name = title + '.md'
+  for (let n = 2; taken.has(name.normalize().toLowerCase()); n++) name = title + ' ' + n + '.md'
+  return join(dir, name)
+}
+
+export function initialTitle(text: string) {
+  const line = text.split('\n', 1)[0].trim()
+  if (/^(?:!\[|<img|---$|```)/i.test(line)) return ''
+  let title = line
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[\\/:*?"<>|\u0000-\u001f`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  title = Array.from(title)
+    .slice(0, 56)
+    .join('')
+    .replace(/^\.+|[. ]+$/g, '')
+    .replace(/\.md$/i, '')
+    .trim()
+  if (/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(title))
+    title = '_' + title
+  return title
+}
 
 export async function duplicatePath(folder: Folder, path: string) {
   const dir = parent(path)
@@ -73,7 +115,7 @@ export function relativePath(note: string, href: string) {
         if (!parts.pop()) return
       } else parts.push(part)
     }
-    return parts.join('/')
+    return (note.startsWith('//') ? '//' : note.startsWith('/') ? '/' : '') + parts.join('/')
   } catch {
     return
   }
@@ -82,7 +124,15 @@ export function relativePath(note: string, href: string) {
 export async function resolveImage(folder: Folder, note: string, src: string) {
   const path = relativePath(note, src)
   if (!path || !isImage(path)) return
-  const data = await folder.read(path)
+  const data =
+    external(note) && host
+      ? ((await host.postMessage({
+          action: 'readImage',
+          token: folder.token,
+          path: note,
+          name: path,
+        })) as FileData)
+      : await folder.read(path)
   if (data.kind === 'image') return data.content
 }
 
@@ -106,7 +156,7 @@ function nativeFolder(root: NativeFolder): Folder {
     read: (path) => send('read', path),
     write: (path, text, version) => send('write', path, { text, version }),
     create: (path, data) => send('create', path, data),
-    rename: (path, name) => send('rename', path, { name }),
+    rename: (path, name, version) => send('rename', path, { name, ...(version && { version }) }),
     manage: (action, item, destination, version) =>
       send(action, item.path, {
         dir: item.dir,
@@ -216,6 +266,15 @@ function browserFolder(root: Directory, sample: boolean): Folder {
       if (blob.size > 4 * 1024 * 1024) throw new Error('文件超过 4 MB，请缩短内容后保存。')
       await writeBlob(file, blob)
       return version(blob)
+    },
+    async rename(path, name, prev) {
+      const file = await handle(path)
+      if (prev && (await version(await file.getFile())) !== prev) throw new Error('文件已被其他程序修改。')
+      const dir = await directory(parent(path))
+      for await (const item of dir.values()) {
+        if (item.name.toLowerCase() === name.toLowerCase()) throw new Error('这个名字已被使用，请换一个。')
+      }
+      await (file as FileSystemFileHandle & { move(name: string): Promise<void> }).move(name)
     },
     async create(path, data) {
       const dir = await directory(parent(path))

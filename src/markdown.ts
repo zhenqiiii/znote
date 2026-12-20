@@ -1,3 +1,4 @@
+import { richSearch } from './search'
 import { Editor, Mark } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
@@ -115,7 +116,7 @@ export function requiresPreview(text: string) {
   return unsupported || stack.length > 0
 }
 
-export function renderPreview(el: HTMLElement, doc: LocalDoc) {
+export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
   const html = marked.parse(splitNote(doc.text).body, { async: false })
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
@@ -175,8 +176,13 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc) {
     el.type = 'checkbox'
     el.disabled = true
   })
-  fragment.querySelectorAll('img').forEach((img) => fillImage(img, img.getAttribute('src') || '', doc))
+  const ready = images
+    ? Array.from(fragment.querySelectorAll('img'), (img) =>
+        fillImage(img, img.getAttribute('src') || '', doc),
+      )
+    : []
   el.replaceChildren(fragment)
+  return Promise.all(ready)
 }
 
 export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: File) => void) {
@@ -189,6 +195,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
         link: { openOnClick: false, autolink: false, enableClickSelection: true },
         trailingNode: false,
       }),
+      richSearch,
       inlineHTML('span'),
       inlineHTML('mark'),
       TaskList,

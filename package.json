@@ -1,7 +1,7 @@
 {
   "name": "znote",
   "private": true,
-  "version": "0.3.5",
+  "version": "0.4.0",
   "type": "module",
   "description": "直接在本地文件夹里读写笔记",
   "scripts": {
@@ -11,7 +11,7 @@
     "app": "npm run build && bash scripts/mac.sh",
     "test": "npm run test:editor && node scripts/native-test.mjs",
     "app:win": "npm run build && node scripts/windows.mjs",
-    "test:editor": "npm run build && node --test tests/editor.test.mjs",
+    "test:editor": "npm run build && node --test tests/editor.test.mjs tests/links.test.mjs",
     "test:win": "dotnet run --project tests/Windows/Files.csproj"
   },
   "dependencies": {

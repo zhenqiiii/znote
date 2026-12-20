@@ -2,6 +2,7 @@ interface Bridge {
   postMessage(request: Record<string, unknown>): Promise<unknown>
 }
 interface WindowsView {
+  postMessageWithAdditionalObjects?(request: Record<string, unknown>, files: File[]): void
   postMessage(request: Record<string, unknown>): void
   addEventListener(event: 'message', receive: (event: MessageEvent) => void): void
 }
@@ -10,6 +11,10 @@ function windowsBridge(view: WindowsView): Bridge {
   let sequence = 0
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>()
   view.addEventListener('message', async ({ data }) => {
+    if (data.command === 'changed' || data.command === 'open') {
+      window.dispatchEvent(new CustomEvent('znote:' + data.command, { detail: data.paths }))
+      return
+    }
     if (data.command === 'close') {
       const saved = (await window.znoteClose?.().catch(() => false)) ?? true
       view.postMessage({ id: 0, action: 'closed', saved })
@@ -37,7 +42,7 @@ function windowsBridge(view: WindowsView): Bridge {
   }
 }
 
-const webview = (window as Window & { chrome?: { webview?: WindowsView } }).chrome?.webview
+export const webview = (window as Window & { chrome?: { webview?: WindowsView } }).chrome?.webview
 export const macHost = window.webkit?.messageHandlers?.znote
 export const native: Bridge | undefined = macHost ?? (webview ? windowsBridge(webview) : undefined)
 const apple = !!macHost || (!webview && /mac/i.test(navigator.platform))
