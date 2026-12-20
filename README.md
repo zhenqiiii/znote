@@ -17,12 +17,12 @@
 
 ## 下载与安装
 
-根据你的系统选择 Znote v0.2.0 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的系统选择 Znote v0.2.1 的下载包。其他版本见[发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统 | 下载 | 打开方式 |
 | --- | --- | --- |
-| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.2.0/Znote-v0.2.0-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.2.0/Znote-v0.2.0-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上 | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.2.1/Znote-v0.2.1-macOS-universal.zip) | 解压后将 `Znote.app` 拖到「应用程序」。Apple 芯片和 Intel 芯片共用一个包。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.2.1/Znote-v0.2.1-Windows-x64.exe) | 放在自己能写入的固定文件夹中，双击运行。如果提示缺少 WebView2，先安装[微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 本版未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
 
@@ -71,15 +71,23 @@ Mac 使用 `⌘` 键，Windows 使用 `Ctrl` 键。
 
 **管理目录**　右击文件夹可以新建笔记或子文件夹。点击左下角的 **文件夹设置** 可以刷新目录或显示隐藏文件。
 
-<details>
-<summary>示例笔记保存在什么位置？</summary>
+## 配置与备份
 
-切换到自己的文件夹后，点击左上角的文件夹名称，选择 **打开示例笔记** 即可返回。示例保存在本机的应用数据目录中。
+自己的笔记和图片保存在你打开的文件夹里。**备份笔记时，请复制这些原始文件夹。** 如果还希望保留应用设置和收藏，退出 Znote 后，另外备份以下目录中的配置。
 
-- macOS 使用 `~/Library/Application Support/Znote/我的笔记/`
-- Windows 使用 `%LOCALAPPDATA%\Znote\我的笔记\`
+- macOS 在访达中按 `⇧ ⌘ G`，输入 `~/Library/Application Support/Znote/`。
+- Windows 在文件资源管理器的地址栏输入 `%LOCALAPPDATA%\Znote\`。
 
-</details>
+| 文件或文件夹 | 内容 |
+| --- | --- |
+| `settings.json` | 全局设置、自动更新开关、上次打开的空间 |
+| `workspaces.json` | 笔记空间的路径和排列顺序 |
+| `workspaces/` | 每个空间的收藏、上次查看的文件 |
+| `我的笔记/` | 内置示例和你在示例空间里写的笔记 |
+
+首次打开 v0.2.1 时，Znote 会自动迁移旧配置。无需手动移动文件或清理旧设置。空间记录按原路径保存，如果换电脑后目录路径变了，需要重新打开对应的文件夹。
+
+点击左上角的文件夹名称，选择 **打开示例笔记** 可以回到示例空间。
 
 ## 文件兼容性
 
