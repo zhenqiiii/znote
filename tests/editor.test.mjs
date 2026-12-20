@@ -1953,6 +1953,107 @@ test('new note title formatting respects a blank Enter, lists, quotes and explic
   }
 })
 
+test('hover shows the heading level in the margin in both views without moving or editing text', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const text = '# 一\n\n## 二\n\n### 三\n\n#### 代入法\n\n##### 五\n\n###### 六\n\n正文'
+  await raw(travel, text)
+  await page.reload()
+  const marker = (node) => node.evaluate((el) => getComputedStyle(el, '::before').content)
+  for (const mode of ['rich', 'preview']) {
+    if (mode === 'preview') {
+      await by('阅读预览').click()
+      await page.setViewportSize({ width: 760, height: 820 })
+      await page.emulateMedia({ colorScheme: 'dark' })
+    }
+    const area = page.locator('.area.' + mode)
+    const body = area.locator('p')
+    for (let level = 1; level <= 6; level++) {
+      const heading = area.locator('h' + level)
+      await body.hover()
+      assert.equal(await marker(heading), 'none')
+      const box = await heading.boundingBox()
+      await heading.hover()
+      assert.equal(await marker(heading), '"H' + level + '"')
+      assert.deepEqual(await heading.boundingBox(), box)
+      const fits = await heading.evaluate((el) => {
+        const label = getComputedStyle(el, '::before')
+        const paper = el.closest('.paper').getBoundingClientRect()
+        const right = paper.right - parseFloat(label.right)
+        return right < el.getBoundingClientRect().left && right - parseFloat(label.width) >= paper.left
+      })
+      assert.ok(fits, mode + ' H' + level)
+    }
+    await body.hover()
+    assert.equal(await marker(body), 'none')
+    assert.equal(await marker(area.locator('h6')), 'none')
+  }
+  assert.equal(await raw(travel), text)
+})
+
+test('Chinese quote marker works immediately, accepts an optional space and saves standard Markdown', async (t) => {
+  const { page, editor, by, save, raw } = await setup(t)
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await page.keyboard.insertText('》')
+  const quote = editor.locator('blockquote p')
+  await quote.waitFor()
+  await page.keyboard.press('Backspace')
+  await editor.locator('h1', { hasText: '》' }).waitFor()
+  await page.keyboard.press('Backspace')
+  await page.keyboard.insertText('》')
+  await quote.waitFor()
+  await page.keyboard.press('Space')
+  await page.keyboard.insertText('代入法')
+  assert.equal(await quote.textContent(), '代入法')
+  await save()
+  await page.locator('.current-crumb b', { hasText: '代入法.md' }).waitFor()
+  assert.equal(await raw('旅行手记/代入法.md'), '> 代入法')
+  await by('阅读预览').click()
+  assert.equal(await page.locator('.preview blockquote p').textContent(), '代入法')
+  await by('富文本编辑').click()
+  await page.reload()
+  assert.equal(await quote.textContent(), '代入法')
+})
+
+test('Chinese quote accepts a full-width space together with text and preserves later spaces', async (t) => {
+  const { page, editor } = await setup(t)
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await page.keyboard.insertText('》')
+  const quote = editor.locator('blockquote p')
+  await quote.waitFor()
+  await page.keyboard.insertText('\u3000第一句')
+  await page.keyboard.insertText(' 第二句')
+  assert.equal(await quote.textContent(), '第一句 第二句')
+})
+
+test('Chinese IME commits a quote only on an empty line and preserves book titles and code', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '# 读书\n\n《原理\n\n```\n例子\n```')
+  await page.reload()
+  const end = async (selector) =>
+    editor.locator(selector).evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el.firstChild, el.firstChild.length)
+    })
+  await end('code')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('》')
+  assert.equal(await editor.locator('code').textContent(), '例子\n》')
+  await end('p')
+  await page.keyboard.insertText('》')
+  assert.equal(await editor.locator('p').textContent(), '《原理》')
+  await page.keyboard.press('Enter')
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: '》', selectionStart: 1, selectionEnd: 1 })
+  assert.equal(await editor.locator('blockquote').count(), 0)
+  await client.send('Input.insertText', { text: '》' })
+  await editor.locator('blockquote p').waitFor()
+  await page.keyboard.insertText('摘录')
+  await save()
+  assert.equal(await raw(travel), '# 读书\n\n《原理》\n\n> 摘录\n\n```\n例子\n》\n```')
+})
+
 test('find, replace, case sensitivity, next, previous and Esc work across the three views', async (t) => {
   const { page, raw, editor, by, save } = await setup(t)
   await raw(travel, '# 示例\n\n**One** one ONE\n\n一**二**三\n')

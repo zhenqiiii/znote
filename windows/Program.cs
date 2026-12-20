@@ -616,12 +616,25 @@ internal sealed class MainWindow : Form
         await WaitFor("!!document.querySelector('.ProseMirror:focus h1:empty, .ProseMirror:focus h1.is-empty')");
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"lec3"}""");
         await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3'");
+        var hover = await core.ExecuteScriptAsync("""
+            (() => {
+                const r = document.querySelector('.ProseMirror h1').getBoundingClientRect();
+                return {type: 'mouseMoved', x: r.left + 15, y: r.top + r.height / 2};
+            })()
+            """);
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", hover);
+        await WaitFor("getComputedStyle(document.querySelector('.ProseMirror h1'), '::before').content.includes('H1')");
         await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
             """{"type":"rawKeyDown","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
         await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
             """{"type":"keyUp","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
         await WaitFor("!!document.querySelector('.ProseMirror p')");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"》"}""");
+        await WaitFor("!!document.querySelector('.ProseMirror blockquote p')");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":" "}""");
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"正文"}""");
+        await WaitFor("document.querySelector('.ProseMirror blockquote p')?.textContent==='正文'");
+        await core.ExecuteScriptAsync("window.znoteCommand('s')");
         await WaitFor("document.querySelector('.current-crumb b')?.textContent==='lec3.md' && !document.querySelector('.busy')");
         var titleLarger = await core.ExecuteScriptAsync("""
             (() => {
@@ -630,8 +643,8 @@ internal sealed class MainWindow : Form
             })()
             """);
         var note = Directory.GetFiles(SamplePath, "lec3.md", SearchOption.AllDirectories).Single();
-        if (titleLarger != "true" || File.ReadAllText(note).ReplaceLineEndings("\n") != "# lec3\n\n正文")
-            throw new IOException("新笔记标题字号或保存格式不正确。");
+        if (titleLarger != "true" || File.ReadAllText(note).ReplaceLineEndings("\n") != "# lec3\n\n> 正文")
+            throw new IOException("新笔记的标题字号或引用保存格式不正确。");
     }
 
     // Run the published executable on a Windows runner with an isolated data directory.

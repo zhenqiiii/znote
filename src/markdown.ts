@@ -1,5 +1,6 @@
 import { richSearch } from './search'
-import { Editor, Extension, Mark } from '@tiptap/core'
+import { Editor, Extension, InputRule, Mark, wrappingInputRule } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import {
@@ -191,6 +192,63 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
   return Promise.all(ready)
 }
 
+const afterQuote = new PluginKey<boolean>('afterChineseQuote')
+const chineseQuote = Extension.create({
+  name: 'chineseQuote',
+  addInputRules() {
+    const wrap = wrappingInputRule({
+      find: /^》[ \u00a0\u3000]?$/,
+      type: this.editor.schema.nodes.blockquote,
+    })
+    return [
+      new InputRule({
+        find: wrap.find,
+        handler(props) {
+          const { state, range, match } = props
+          const start = state.doc.resolve(range.from)
+          // Only convert a standalone marker. A new note can still be in its initial heading.
+          if (start.parentOffset || start.end() !== range.to) return null
+          if (start.parent.type === state.schema.nodes.heading) props.commands.setParagraph()
+          else if (start.parent.type !== state.schema.nodes.paragraph) return null
+          if (wrap.handler(props) === null) return null
+          state.tr.setMeta(afterQuote, match[0] === '》')
+        },
+      }),
+    ]
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: afterQuote,
+        state: {
+          init: () => false,
+          apply(tr, pending) {
+            return (
+              tr.getMeta(afterQuote) ?? (pending && !tr.docChanged && !tr.selectionSet && !tr.getMeta('blur'))
+            )
+          },
+        },
+        props: {
+          // Accept the optional space in “》 ” without indenting the quote.
+          handleTextInput(view, from, to, text, insert) {
+            if (
+              view.composing ||
+              from !== to ||
+              !afterQuote.getState(view.state) ||
+              !/^[ \u00a0\u3000]/.test(text)
+            )
+              return false
+            // WebKit can deliver the space and the first words in one edit.
+            const tr = text.length === 1 ? view.state.tr : insert().delete(from, from + 1)
+            view.dispatch(tr.setMeta(afterQuote, false))
+            return true
+          },
+        },
+      }),
+    ]
+  },
+})
+
 // A new note can also start with body text, a list or a quote.
 const blockMarkers = [bulletListInputRegex, orderedListInputRegex, taskInputRegex, /^\s*>\s$/]
 const titleShortcuts = Extension.create({
@@ -231,6 +289,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
         trailingNode: false,
       }),
       ...(startWithTitle ? [titleShortcuts] : []),
+      chineseQuote,
       richSearch,
       inlineHTML('span'),
       inlineHTML('mark'),
