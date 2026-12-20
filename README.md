@@ -19,7 +19,7 @@
 
 ## 核心功能
 
-- **写作和排版**　新建富文本笔记时，第一行默认为一级标题，按回车就能写正文。Znote 会用第一行生成文件名。选中文字可以设置颜色和高亮，也可以切换到源码或阅读预览。
+- **写作和排版**　新建富文本笔记时，第一行默认为一级标题，按回车就能写正文。Znote 会用第一行生成文件名。悬停在标题上可以查看级别。在富文本的空白行输入 `》` 就能写引用。选中文字可以设置颜色和高亮，也可以切换到源码或阅读预览。
 - **多标签页**　拖动标签调整顺序。下次启动时，Znote 会恢复标签、阅读位置和光标。每个笔记空间单独保存这些设置。
 - **搜索和替换**　按文件名、路径或正文搜索。点击高亮片段就能跳到对应段落。文内查找支持区分大小写，富文本和源码模式都能单个或全部替换。
 - **图片和链接**　粘贴或拖入本地图片，拖动图片边缘调整大小。在 Znote 中移动或重命名文件时，程序会重新计算链接。涉及其他笔记时，会先请你确认。
@@ -29,12 +29,12 @@
 
 ## 下载并安装
 
-根据你的操作系统下载 Znote v0.4.1 安装包。如需查看历史版本或 `SHA256SUMS.txt` 校验文件，见 [发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的操作系统下载 Znote v0.4.2 安装包。如需查看历史版本或 `SHA256SUMS.txt` 校验文件，见 [发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统要求 | 下载包 | 安装与启动方式 |
 | --- | --- | --- |
-| macOS 14 及以上（Apple 芯片 / Intel 芯片） | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.4.1/Znote-v0.4.1-macOS-universal.zip) | 解压后将 `Znote.app` 拖到 **应用程序** 文件夹中打开。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.4.1/Znote-v0.4.1-Windows-x64.exe) | 放入自己拥有写入权限的固定文件夹后双击运行。如果提示缺少 WebView2，先安装 [微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上（Apple 芯片 / Intel 芯片） | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.4.2/Znote-v0.4.2-macOS-universal.zip) | 解压后将 `Znote.app` 拖到 **应用程序** 文件夹中打开。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.4.2/Znote-v0.4.2-Windows-x64.exe) | 放入自己拥有写入权限的固定文件夹后双击运行。如果提示缺少 WebView2，先安装 [微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 > [!NOTE]
 > 安装包未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
