@@ -2,7 +2,7 @@ import { richSearch } from './search'
 import { Editor, Extension, InputRule, Mark, wrappingInputRule } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
-import { Markdown } from '@tiptap/markdown'
+import { NoteLexer, noteMarkdown } from './noteLexer'
 import {
   TaskItem,
   TaskList,
@@ -90,9 +90,11 @@ export function splitNote(text: string) {
 export function requiresPreview(text: string) {
   const { body } = splitNote(text)
   if (/^ {0,3}\[[^\]\n]+\]:|^\+\+\+$|^\$\$|!?(?:\[\[.+?\]\])/m.test(body)) return true
+  // The token checks below only examine images and HTML.
+  if (!body.includes('![') && !body.includes('<')) return false
   let unsupported = false
   const stack: string[] = []
-  const tokens = marked.lexer(body)
+  const tokens = new NoteLexer().lex(body)
   marked.walkTokens(tokens, (item) => {
     // The WYSIWYG image node is a block. Never drop images embedded in a line.
     if (
@@ -124,7 +126,7 @@ export function requiresPreview(text: string) {
 }
 
 export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
-  const html = marked.parse(splitNote(doc.text).body, { async: false })
+  const html = marked.parser(new NoteLexer().lex(splitNote(doc.text).body))
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: [
@@ -302,7 +304,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
         showOnlyCurrent: false,
         showOnlyWhenEditable: true,
       }),
-      Markdown,
+      noteMarkdown(),
     ],
     // Seed the editor only. An untouched note stays empty on disk.
     content: startWithTitle ? '# ' : body,
@@ -338,8 +340,10 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       },
     },
     onUpdate: ({ editor }) => {
-      const text = editor.getMarkdown()
-      doc.edit(header + text + (text && !text.endsWith('\n') ? trailing : ''))
+      doc.edit(() => {
+        const text = editor.getMarkdown()
+        return header + text + (text && !text.endsWith('\n') ? trailing : '')
+      })
     },
   })
 }

@@ -1,5 +1,5 @@
 import { native, macHost, revealLabel, shortcut, trashName } from './platform'
-import { useEffect, useReducer, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
@@ -97,6 +97,7 @@ function App() {
   const [savedIn, markSaved] = useState<{ dir: string }>()
   const [collapsed, collapse] = useState(false)
   const [outline, showOutline] = useState(false)
+  const closeOutline = useCallback(() => showOutline(false), [])
   const [hidden, setHidden] = useState(() => preference('hidden', false))
   const zoom = useZoom()
   const [width, setWidth] = useState(() => preference('width', 260))
@@ -433,7 +434,7 @@ function App() {
       if (!doc.dirty && !doc.composing) void save(true)
     }, 500)
     return () => clearTimeout(timer)
-  }, [doc, path, doc?.text, doc?.dirty, busy, modal, prompt])
+  }, [doc, path, doc?.revision, doc?.dirty, busy, modal, prompt])
 
   async function output(action: 'pdf' | 'print') {
     if (!doc || !begin()) return
@@ -803,7 +804,7 @@ function App() {
             copy={() => ask('copy', standalone ? '' : parent(path))}
             discard={() => ask('discard')}
             outline={outline}
-            closeOutline={() => showOutline(false)}
+            closeOutline={closeOutline}
             zoom={zoom}
             attachments={attachments}
           />

@@ -2,7 +2,17 @@ import type { LocalDoc } from './document'
 import { literal, type FindRequest } from './search'
 import { filesIn } from './links'
 import { revealLabel, shortcut } from './platform'
-import { useEffect, useState, useRef, type MouseEvent, type RefObject } from 'react'
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+  type MouseEvent,
+  type RefObject,
+} from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -122,7 +132,15 @@ function FileName({ path, dir = false }: { path: string; dir?: boolean }) {
   )
 }
 
-function Branch({ tree, dir }: { tree: Tree; dir: string }) {
+const TreeContext = createContext<Tree | null>(null)
+
+function Branch({ dir }: { dir: string }) {
+  const tree = useContext(TreeContext)!
+  // Each expanded folder receives refreshes, but its rows only depend on visible changes.
+  const handlers = useRef(tree)
+  useLayoutEffect(() => {
+    handlers.current = tree
+  })
   const [items, setItems] = useState<Entry[]>()
   const [error, setError] = useState('')
   const { folder, refresh, hidden, order } = tree
@@ -133,7 +151,16 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
     folder
       .list(dir, hidden, order.field !== 'name')
       .then((list) => {
-        if (current) setItems(orderEntries(list, order))
+        if (!current) return
+        const sorted = orderEntries(list, order)
+        setItems((old) =>
+          old?.length === sorted.length &&
+          old.every(
+            (e, i) => e.path === sorted[i].path && e.dir === sorted[i].dir && e.link === sorted[i].link,
+          )
+            ? old
+            : sorted,
+        )
       })
       .catch((e) => {
         if (current) setError(errorText(e))
@@ -151,27 +178,44 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
       </div>
     )
   return (
+    <Rows
+      dir={dir}
+      items={items}
+      handlers={handlers}
+      active={tree.active}
+      folders={tree.folders}
+      target={tree.target}
+    />
+  )
+}
+
+type RowProps = Pick<Tree, 'active' | 'folders' | 'target'> & {
+  dir: string
+  items: Entry[]
+  handlers: RefObject<Tree>
+}
+
+const Rows = memo(function Rows({ dir, items, handlers, active, folders, target }: RowProps) {
+  return (
     <div className={dir ? 'branch' : 'root-files'}>
       {items.map((item) => {
         const { path, dir: isDir } = item
-        const expanded = tree.folders.has(path)
+        const expanded = folders.has(path)
         const Icon = expanded ? FolderOpen : FolderIcon
         return (
           <div key={path}>
             <div
               data-drop-dir={isDir ? path : undefined}
-              onContextMenu={(e) => tree.context(e, item)}
-              className={
-                'row' + (path === tree.active ? ' current' : isDir && tree.target === path ? ' target' : '')
-              }
+              onContextMenu={(e) => handlers.current.context(e, item)}
+              className={'row' + (path === active ? ' current' : isDir && target === path ? ' target' : '')}
             >
               <button
                 className="file"
                 title={path}
-                onPointerDown={(e) => tree.drag(e, item)}
+                onPointerDown={(e) => handlers.current.drag(e, item)}
                 aria-expanded={isDir ? expanded : undefined}
-                aria-current={path === tree.active ? 'page' : undefined}
-                onClick={() => (isDir ? tree.toggle(path) : tree.open(path))}
+                aria-current={path === active ? 'page' : undefined}
+                onClick={() => (isDir ? handlers.current.toggle(path) : handlers.current.open(path))}
               >
                 {isDir ? (
                   <>
@@ -183,17 +227,21 @@ function Branch({ tree, dir }: { tree: Tree; dir: string }) {
                 )}
                 <FileName path={path} dir={isDir} />
               </button>
-              <button className="row-hit" aria-label={'操作 ' + path} onClick={(e) => tree.context(e, item)}>
+              <button
+                className="row-hit"
+                aria-label={'操作 ' + path}
+                onClick={(e) => handlers.current.context(e, item)}
+              >
                 <MoreHorizontal size={15} />
               </button>
             </div>
-            {isDir && expanded && <Branch tree={tree} dir={path} />}
+            {isDir && expanded && <Branch dir={path} />}
           </div>
         )
       })}
     </div>
   )
-}
+})
 
 type Result = { path: string; offset?: number; snippet?: string }
 
@@ -347,7 +395,7 @@ export function Sidebar(props: Props) {
     setFolders((old) => {
       const next = new Set(old)
       for (let p = path; p; p = parent(p)) next.add(p)
-      return next
+      return next.size === old.size ? old : next
     })
     setQuery('')
     setShowFiles(true)
@@ -545,7 +593,11 @@ export function Sidebar(props: Props) {
                 }}
               />
             </div>
-            {showFiles && <Branch tree={tree} dir="" />}
+            {showFiles && (
+              <TreeContext value={tree}>
+                <Branch dir="" />
+              </TreeContext>
+            )}
           </>
         )}
       </div>

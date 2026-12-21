@@ -26,15 +26,24 @@ export function SelectionBar({
     let dragging = false,
       dismissed = false,
       frame = 0
+    let anchor:
+      | {
+          box: DOMRect
+          bounds: DOMRect
+          scrollTop: number
+          scrollLeft: number
+          scale: number
+          width: number
+          height: number
+        }
+      | undefined
     const hide = () => {
       if (el.dataset.open) {
         delete el.dataset.open
         onHide.current()
       }
     }
-    const position = () => {
-      frame = 0
-      if (el.querySelector('dialog[open]')) return
+    const measure = () => {
       const selection = document.getSelection()
       if (
         editor.isDestroyed ||
@@ -49,33 +58,50 @@ export function SelectionBar({
         !content.contains(selection.focusNode) ||
         !selection.toString().trim()
       )
-        return hide()
-      const range = selection.getRangeAt(0)
-      const box = range.getBoundingClientRect()
-      const bounds = area.getBoundingClientRect()
-      if (box.bottom <= bounds.top || box.top >= bounds.bottom || !box.width) return hide()
-
+        return
       const scale = Number(document.documentElement.style.zoom) || 1
-      const width = el.offsetWidth * scale
-      const height = el.offsetHeight * scale
-      const anchor = box.left + box.width / 2
+      return {
+        box: selection.getRangeAt(0).getBoundingClientRect(),
+        bounds: area.getBoundingClientRect(),
+        scrollTop: area.scrollTop,
+        scrollLeft: area.scrollLeft,
+        scale,
+        width: el.offsetWidth * scale,
+        height: el.offsetHeight * scale,
+      }
+    }
+    const position = () => {
+      frame = 0
+      if (el.querySelector('dialog[open]')) return
+      // Reading the text and measuring a multi-page selection can cost a frame.
+      // While scrolling, only the viewport offset changes.
+      anchor ??= measure()
+      if (!anchor) return hide()
+      const { box, bounds, scrollTop, scrollLeft, scale, width, height } = anchor
+      const dy = (scrollTop - area.scrollTop) * scale
+      if (box.bottom + dy <= bounds.top || box.top + dy >= bounds.bottom || !box.width) return hide()
+      const center = box.left + box.width / 2 + (scrollLeft - area.scrollLeft) * scale
       const minX = Math.max(8, Math.min(bounds.left + 8, window.innerWidth - width - 8))
-      const x = clamp(anchor - width / 2, minX, Math.min(window.innerWidth, bounds.right) - width - 8)
-      const above = box.top - height - 10
-      const below = box.bottom + 10
+      const x = clamp(center - width / 2, minX, Math.min(window.innerWidth, bounds.right) - width - 8)
+      const above = box.top + dy - height - 10
+      const below = box.bottom + dy + 10
       const flip = above < 34 && below + height < bounds.bottom
       const y = Math.round(flip ? below : Math.max(34, above))
-      el.style.left = Math.round(x / scale) + 'px'
-      el.style.top = y / scale + 'px'
-      el.style.setProperty('--tip', clamp(anchor - x, 16, width - 16) / scale + 'px')
-      el.dataset.open = flip ? 'below' : 'above'
+      el.style.transform = `translate(${Math.round(x / scale)}px, ${y / scale}px)`
+      el.style.setProperty('--tip', clamp(center - x, 16, width - 16) / scale + 'px')
+      const side = flip ? 'below' : 'above'
+      if (el.dataset.open !== side) el.dataset.open = side
       // Keep open menus on the roomier side as the selection scrolls.
       const roomBelow = window.innerHeight - y - height
       el.classList.toggle('upward', y > roomBelow)
       el.style.setProperty('--menu-room', Math.max(y, roomBelow) + 'px')
     }
     const schedule = () => {
+      anchor = undefined
       if (!frame) frame = requestAnimationFrame(position)
+    }
+    const scroll = () => {
+      if (anchor && !frame) frame = requestAnimationFrame(position)
     }
     const changed = () => {
       dismissed = false
@@ -84,6 +110,7 @@ export function SelectionBar({
     const down = (event: PointerEvent) => {
       if (el.contains(event.target as Node)) return
       dragging = true
+      anchor = undefined
       hide()
     }
     const up = () => {
@@ -93,6 +120,7 @@ export function SelectionBar({
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !el.querySelector('dialog[open]')) {
         dismissed = true
+        anchor = undefined
         hide()
       }
     }
@@ -112,7 +140,7 @@ export function SelectionBar({
     document.addEventListener('pointerup', up, true)
     document.addEventListener('pointercancel', up, true)
     document.addEventListener('keydown', key)
-    area.addEventListener('scroll', schedule)
+    area.addEventListener('scroll', scroll, { passive: true })
     window.addEventListener('resize', schedule)
     schedule()
     return () => {
@@ -128,7 +156,7 @@ export function SelectionBar({
       document.removeEventListener('pointerup', up, true)
       document.removeEventListener('pointercancel', up, true)
       document.removeEventListener('keydown', key)
-      area.removeEventListener('scroll', schedule)
+      area.removeEventListener('scroll', scroll)
       window.removeEventListener('resize', schedule)
     }
   }, [editor])

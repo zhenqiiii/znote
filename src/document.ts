@@ -7,7 +7,8 @@ export type Mode = 'rich' | 'source' | 'preview'
 
 export class LocalDoc {
   readonly id = crypto.randomUUID()
-  text = ''
+  private content: string | (() => string) = ''
+  revision = 0
   saved = ''
   error = ''
   mode: Mode = 'source'
@@ -52,12 +53,19 @@ export class LocalDoc {
     this.version = data.version
     this.prefix = data.content.startsWith('\uFEFF') ? '\uFEFF' : ''
     this.newline = data.content.includes('\r\n') ? '\r\n' : '\n'
-    this.text = this.saved = data.content.slice(this.prefix.length).replaceAll('\r\n', '\n')
+    this.content = this.saved = data.content.slice(this.prefix.length).replaceAll('\r\n', '\n')
     if (isNote(path) && data.size < 512 * 1024) this.mode = 'rich'
   }
 
+  // Edits are immediately dirty. Only serialize when a consumer actually needs
+  // Markdown, including saves, mode changes, search, export and closing a tab.
+  get text(): string {
+    if (typeof this.content === 'function') this.content = this.content()
+    return this.content
+  }
+
   get dirty() {
-    return this.text !== this.saved || !!this.pending
+    return this.content !== this.saved || !!this.pending
   }
   get saving() {
     return !!this.pending
@@ -69,9 +77,10 @@ export class LocalDoc {
     return this.prefix + text.replaceAll('\n', this.newline)
   }
 
-  edit = (text: string) => {
-    this.text = text
-    if (!this.dirty && !this.missing) this.error = ''
+  edit = (text: string | (() => string)) => {
+    this.content = text
+    this.revision++
+    if (this.error && !this.missing && !this.pending && this.text === this.saved) this.error = ''
     clearTimeout(this.timer)
     if (!this.error && this.dirty) this.timer = window.setTimeout(() => void this.flush(), 720)
     this.change()

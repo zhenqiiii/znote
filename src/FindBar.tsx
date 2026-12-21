@@ -82,7 +82,7 @@ export function FindBar({
   const input = useRef<HTMLInputElement>(null)
   const { hits, ranges } = useMemo(
     () => matches(views, query, sensitive),
-    [area, rich, source, query, sensitive, doc.text],
+    [area, rich, source, query, sensitive, doc.revision],
   )
   const current = hits.length ? index % hits.length : 0
   const step = (delta: number) => setIndex((current + hits.length + delta) % hits.length)

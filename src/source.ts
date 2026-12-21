@@ -72,7 +72,9 @@ export function sourceEditor(element: HTMLElement, doc: LocalDoc) {
       EditorView.contentAttributes.of({ 'aria-label': '源码编辑器', spellcheck: 'false' }),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       EditorView.updateListener.of((e) => {
-        if (e.docChanged) doc.edit(e.state.doc.toString())
+        if (!e.docChanged) return
+        const text = e.state.doc
+        doc.edit(() => text.toString())
       }),
     ],
   })

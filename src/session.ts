@@ -156,7 +156,8 @@ export class Session {
       }
       return tab
     }
-    if (!discard && tab.dirty) {
+    // Resolve a pending edit before reporting a conflict (it may have been undone).
+    if (!discard && tab.dirty && tab.text !== tab.saved) {
       if (!tab.error) tab.conflict('磁盘上的文件也有修改，已暂停保存。请另存副本，或放弃本地更改。')
       return tab
     }

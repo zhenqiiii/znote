@@ -1,5 +1,5 @@
 import { shortcut, redoKeys } from './platform'
-import { useEffect, useReducer, useState } from 'react'
+import { memo, useEffect, useReducer, useState } from 'react'
 import type { Editor } from '@tiptap/core'
 import {
   AlignLeft,
@@ -91,13 +91,15 @@ function LinkDialog({ editor, close }: { editor: Editor; close: () => void }) {
   )
 }
 
-export function Toolbar({ editor: e }: { editor: Editor }) {
+export const Toolbar = memo(function Toolbar({ editor: e }: { editor: Editor }) {
   const [, redraw] = useReducer((v) => v + 1, 0)
   const [menu, set] = useState('')
   const show = (id: string) => () => set(menu === id ? '' : id)
   const close = () => set('')
   useEffect(() => {
-    const changed = () => redraw()
+    const changed = () => {
+      if (!e.state.selection.empty) redraw()
+    }
     e.on('transaction', changed)
     return () => {
       e.off('transaction', changed)
@@ -257,7 +259,7 @@ export function Toolbar({ editor: e }: { editor: Editor }) {
       {menu === 'link' && <LinkDialog editor={e} close={close} />}
     </SelectionBar>
   )
-}
+})
 
 export function InsertMenu({ editor: e, image }: { editor: Editor; image: () => void }) {
   const [menu, set] = useState('')

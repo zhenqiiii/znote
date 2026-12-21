@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:http'
 import { readdir, readFile } from 'node:fs/promises'
+import { Text } from '@codemirror/state'
+import { marked } from 'marked'
+import { count, sourceCount } from '../src/count.ts'
+import { NoteLexer } from '../src/noteLexer.ts'
 
 const apple = process.platform === 'darwin'
 const labelKey = apple ? '⌘' : 'Ctrl+'
@@ -100,6 +104,106 @@ async function setup(t) {
 }
 
 const travel = '旅行手记/京都散步计划.md'
+
+test('long notes keep the same Markdown tokens, blank lines and offsets as a single parse', () => {
+  const paragraph = '中文段落 **加粗** 和 [链接](notes.md)\n\n'
+  const middle = [
+    '# 章节\n\n> 引用\n\n第二段\n\n![图片](a.png)',
+    '1. 第一项\n\n   说明\n\n2. 第二项\n\n小标题\n----',
+    '段落\n\n    缩进代码\n\n正文\n\n| A | B |\n| - | - |\n| x | y |',
+    '~~~md\n\n# 围栏内\n\n~~~',
+    '<pre>代码\n\n不会拆开</pre>',
+    '[引用][a]\n\n正文\n\n[a]: local.md',
+  ]
+  for (const block of middle) {
+    const text = paragraph.repeat(80) + block + '\n\n\n' + paragraph.repeat(90)
+    assert.deepEqual(new NoteLexer().lex(text), marked.lexer(text))
+  }
+})
+
+test('incremental source counts match a full count after line splits, merges and replacements', () => {
+  let text = Text.of(Array(400).fill('中文 ABC123 かな'))
+  for (const [from, to, replacement] of [
+    [3, 3, '测试\n'],
+    [0, 12, ''],
+    [50, 950, '新段\n新内容'],
+  ]) {
+    assert.equal(sourceCount(text), count(text.toString()))
+    text = text.replace(from, to, Text.of(replacement.split('\n')))
+  }
+  assert.equal(sourceCount(text), count(text.toString()))
+})
+
+test('scrolling reuses the selection geometry and keeps the floating toolbar aligned', async (t) => {
+  const { page, raw, editor } = await setup(t)
+  await raw(travel, '# 滚动测试\n\n' + '选择这一段文字。\n\n'.repeat(120))
+  await page.reload()
+  await editor
+    .locator('p')
+    .nth(7)
+    .dblclick({ position: { x: 20, y: 12 } })
+  const bar = page.locator('.formats[data-open]')
+  await bar.waitFor()
+  const result = await bar.evaluate(async (bar) => {
+    const frame = () => new Promise(requestAnimationFrame)
+    await frame()
+    await frame()
+    const area = document.querySelector('.area.rich')
+    const before = bar.getBoundingClientRect().top
+    const read = Selection.prototype.toString
+    let reads = 0
+    Selection.prototype.toString = function () {
+      reads++
+      return read.call(this)
+    }
+    try {
+      const start = area.scrollTop
+      for (let i = 0; i < 10; i++) {
+        area.scrollTop += 6
+        await frame()
+      }
+      await frame()
+      return { reads, delta: area.scrollTop - start, moved: before - bar.getBoundingClientRect().top }
+    } finally {
+      Selection.prototype.toString = read
+    }
+  })
+  assert.equal(result.delta, 60)
+  assert.ok(Math.abs(result.moved - result.delta) < 2)
+  assert.ok(result.reads < 3)
+  await page.locator('.area.rich').evaluate((el) => (el.scrollTop = 1800))
+  await bar.waitFor({ state: 'hidden' })
+  await page.locator('.area.rich').evaluate((el) => (el.scrollTop = 0))
+  await bar.waitFor()
+})
+
+test('a slow save drains later edits and immediate close saves the last source change', async (t) => {
+  const { page } = await desktop(t)
+  await page.evaluate(() => {
+    const bridge = window.webkit.messageHandlers.znote
+    const send = bridge.postMessage
+    bridge.postMessage = async (req) => {
+      if (req.action === 'write' && req.version === '1')
+        await new Promise((resolve) => (window.finishFirstWrite = resolve))
+      return send(req)
+    }
+  })
+  await page.locator('.paper h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('甲')
+  await page.waitForFunction(() => !!window.finishFirstWrite)
+  await page.keyboard.insertText('乙')
+  await page.evaluate(() => window.finishFirstWrite())
+  await page.locator('.save-text:has-text("已保存")').waitFor()
+  const saved = () => page.evaluate(() => window.calls.filter((c) => c.action === 'write').map((c) => c.text))
+  assert.deepEqual(await saved(), ['# 研究计划甲\n', '# 研究计划甲乙\n'])
+  await page.getByRole('button', { name: 'Markdown 源码' }).click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.press(selectAll)
+  await page.keyboard.insertText('# 刚输入的内容')
+  assert.equal(await page.evaluate(() => window.znoteClose()), true)
+  assert.equal((await saved()).at(-1), '# 刚输入的内容')
+})
 
 const waitForTheme = (page, theme) =>
   page.waitForFunction((value) => getComputedStyle(document.documentElement).colorScheme === value, theme)

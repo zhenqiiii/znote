@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import { Selection } from '@tiptap/pm/state'
 import { EditorView } from '@codemirror/view'
-import { marked } from 'marked'
+import { NoteLexer } from './noteLexer'
 import { splitNote } from './markdown'
 import type { LocalDoc, Mode } from './document'
 
@@ -13,7 +13,7 @@ function offsets(text: string) {
   const { body, header } = splitNote(text)
   let offset = header.length
   const result: number[] = []
-  for (const token of marked.lexer(body)) {
+  for (const token of new NoteLexer().lex(body)) {
     if (token.type !== 'space' && token.type !== 'def') result.push(offset)
     offset += token.raw.length
   }
@@ -27,7 +27,9 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
   const previous = doc.position
   let timer: number | undefined
   let frame = 0
-  let restoring = true
+  // Stop watching for user input as soon as it takes precedence over restoration.
+  const restoreEvents = new AbortController()
+  const { signal } = restoreEvents
   const capture = () => {
     if (!area.isConnected || !area.clientHeight) return
     let block = 0
@@ -50,18 +52,16 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
   }
   doc.capture = capture
   const changed = () => {
-    if (restoring) return
+    if (!signal.aborted) return
     clearTimeout(timer)
-    timer = window.setTimeout(() => {
-      capture()
-      remember()
-    }, 350)
+    // Session.remember captures the active tab before persisting its position.
+    timer = window.setTimeout(remember, 350)
   }
   const stopRestore = () => {
-    restoring = false
+    restoreEvents.abort()
   }
   const restore = () => {
-    if (!previous || !restoring || doc.capture !== capture) return
+    if (!previous || signal.aborted || doc.capture !== capture) return
     const same = mode === previous.mode
     let block = previous.block
     if (!same && previous.mode === 'source') {
@@ -87,7 +87,7 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
       rich.view.dispatch(rich.state.tr.setSelection(Selection.near(pos)))
     }
     const scroll = () => {
-      if (!restoring) return
+      if (signal.aborted) return
       if (same) box.scrollTop = previous.scroll
       else if (!source) {
         const target = paper.children[block]
@@ -99,7 +99,7 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
     scroll()
     if (source) frame = requestAnimationFrame(scroll)
     const images = Array.from(paper.querySelectorAll('img'))
-    for (const img of images) img.addEventListener('load', scroll, { once: true })
+    for (const img of images) img.addEventListener('load', scroll, { once: true, signal })
   }
   if (previous) restore()
   if (doc.focus || !doc.text) {
@@ -107,22 +107,27 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
     source?.focus()
     doc.focus = false
   }
-  const events = ['pointerdown', 'wheel', 'keydown', 'touchstart']
-  for (const event of events) window.addEventListener(event, stopRestore, true)
-  box.addEventListener('scroll', changed)
+  if (previous) {
+    for (const event of ['pointerdown', 'wheel', 'keydown', 'touchstart'])
+      window.addEventListener(event, stopRestore, { capture: true, passive: true, signal })
+  } else stopRestore()
+  const scrollEvent = 'onscrollend' in box ? 'scrollend' : 'scroll'
+  box.addEventListener(scrollEvent, changed, { passive: true })
   document.addEventListener('selectionchange', changed)
-  const end = window.setTimeout(() => {
-    stopRestore()
-    changed()
-  }, 900)
+  const end =
+    previous &&
+    window.setTimeout(() => {
+      if (signal.aborted) return
+      stopRestore()
+      changed()
+    }, 900)
   return () => {
     capture()
     clearTimeout(timer)
     clearTimeout(end)
     cancelAnimationFrame(frame)
-    restoring = false
-    for (const event of events) window.removeEventListener(event, stopRestore, true)
-    box.removeEventListener('scroll', changed)
+    stopRestore()
+    box.removeEventListener(scrollEvent, changed)
     document.removeEventListener('selectionchange', changed)
     doc.capture = undefined
   }

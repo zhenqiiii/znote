@@ -609,6 +609,22 @@ internal sealed class MainWindow : Form
             throw new IOException("未生成单文件 PDF。");
         await core.ExecuteScriptAsync("window.znoteCommand('w')");
         await WaitFor("document.querySelectorAll('[role=tab]').length===1 && document.querySelector('.ProseMirror h1')?.textContent.includes('ZnoteCI')");
+
+        var longNote = Path.Combine(data, "Long.md");
+        var original = "# 长笔记\n\n" + string.Concat(Enumerable.Repeat("阅读段落，包含**重点**。\n\n", 500));
+        File.WriteAllText(longNote, original);
+        OpenFiles([longNote]);
+        await WaitFor("document.querySelectorAll('.ProseMirror p strong').length===500 && !document.querySelector('.busy')");
+        await core.ExecuteScriptAsync("document.querySelector('.area.rich').scrollTop=2800");
+        await WaitFor("Math.abs(document.querySelector('.area.rich').scrollTop-2800)<2");
+        await core.ExecuteScriptAsync("window.znoteCommand('prev')");
+        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent.includes('ZnoteCI') && !document.querySelector('.busy')");
+        await core.ExecuteScriptAsync("window.znoteCommand('next')");
+        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='长笔记' && Math.abs(document.querySelector('.area.rich').scrollTop-2800)<2");
+        await core.ExecuteScriptAsync("window.znoteCommand('w')");
+        await WaitFor("document.querySelectorAll('[role=tab]').length===1 && !document.querySelector('.busy')");
+        if (File.ReadAllText(longNote) != original) throw new IOException("滚动和切换标签不应改写笔记。");
+
         File.WriteAllText(Path.Combine(SamplePath, "changed.md"), "new");
         await WaitFor("!!document.querySelector('.root-files [title=\"changed.md\"]')");
 

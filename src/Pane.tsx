@@ -3,7 +3,8 @@ import type { FindRequest } from './search'
 import { trackPosition, type View } from './reading'
 import { native, modifier, revealLabel } from './platform'
 import type { Editor } from '@tiptap/core'
-import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { count, richCount, sourceCount } from './count'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
 import { base, errorText, ext, external, isNote, relativePath } from './files'
 import { storeImage, type AttachmentLocation } from './attachments'
@@ -40,7 +41,7 @@ function formatSize(size: number) {
       : size + ' B'
 }
 
-function Outline({
+const Outline = memo(function Outline({
   area,
   open,
   close,
@@ -53,9 +54,17 @@ function Outline({
   useLayoutEffect(() => {
     const content = area.current
     if (!open || !content) return
-    const update = () => set([...content.querySelectorAll('h1,h2,h3,h4,h5,h6')])
+    const selector = 'h1,h2,h3,h4,h5,h6'
+    const update = () => set([...content.querySelectorAll(selector)])
+    const hasHeading = (node: Node) =>
+      node instanceof Element && (node.matches(selector) || node.querySelector(selector))
     update()
-    const watch = new MutationObserver(update)
+    const watch = new MutationObserver((records) => {
+      for (const { target, addedNodes, removedNodes } of records) {
+        const parent = target instanceof Element ? target : target.parentElement
+        if (parent?.closest(selector) || [...addedNodes, ...removedNodes].some(hasHeading)) return update()
+      }
+    })
     watch.observe(content, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
   }, [area, open])
@@ -66,29 +75,24 @@ function Outline({
         <Tool label="收起大纲" icon={X} size={15} onClick={close} />
       </header>
       {!headings.length && <small>添加标题后会显示在这里</small>}
-      {headings.map((node, i) => (
-        <button
-          key={i}
-          style={{ paddingLeft: 8 + (Number(node.tagName[1]) - 1) * 12 }}
-          onClick={() =>
-            node.scrollIntoView({
-              block: 'start',
-              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-            })
-          }
-        >
-          {node.textContent || '空标题'}
-        </button>
-      ))}
+      {open &&
+        headings.map((node, i) => (
+          <button
+            key={i}
+            style={{ paddingLeft: 8 + (Number(node.tagName[1]) - 1) * 12 }}
+            onClick={() =>
+              node.scrollIntoView({
+                block: 'start',
+                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+              })
+            }
+          >
+            {node.textContent || '空标题'}
+          </button>
+        ))}
     </aside>
   )
-}
-
-function count(text: string) {
-  return (
-    text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{Script=Latin}\p{N}]+/gu) || []
-  ).length
-}
+})
 
 export function Pane({
   active,
@@ -247,7 +251,14 @@ export function Pane({
   }
 
   const label = note ? 'Markdown' : ext(path).toUpperCase() || '文本'
-  const text = mode === 'rich' && editor ? editor.getText() : doc.text
+  const length = useMemo(() => {
+    if (mode === 'source') {
+      const text = view?.source?.state.doc
+      return text ? (note ? sourceCount(text) : text.lines) : 0
+    }
+    if (mode === 'rich') return editor ? richCount(editor) : 0
+    return count(doc.text)
+  }, [doc, doc.revision, note, mode, editor, view])
   return (
     <>
       {doc.error && (
@@ -316,11 +327,7 @@ export function Pane({
         </span>
         {data.kind === 'text' ? (
           <>
-            <span>
-              {note
-                ? count(text).toLocaleString() + ' 字'
-                : doc.text.split('\n').length.toLocaleString() + ' 行'}
-            </span>
+            <span>{length.toLocaleString() + (note ? ' 字' : ' 行')}</span>
             <span className="encoding">UTF-8</span>
           </>
         ) : (
