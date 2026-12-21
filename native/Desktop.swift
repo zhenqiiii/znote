@@ -54,6 +54,71 @@ struct OpenNotes {
 
 @MainActor final class NoteWebView: WKWebView {
     var openNotes: (([URL]) -> Void)?
+    var noteViewport = CGRect.zero { didSet { stopWheel() } }
+    private var motion = WheelMotion()
+    private var frames: CADisplayLink?
+    private var wheelPoint = CGPoint.zero
+
+    private func overNote(_ event: NSEvent) -> Bool {
+        let p = convert(event.locationInWindow, from: nil)
+        let y = isFlipped ? p.y : bounds.height - p.y
+        return noteViewport.contains(CGPoint(x: p.x / pageZoom, y: y / pageZoom))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard WheelMotion.accepts(event, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),
+              overNote(event), let screen = NSScreen.screens.first else {
+            stopWheel()
+            super.scrollWheel(with: event)
+            return
+        }
+
+        // The local event below has no window. Give WebKit the same window
+        // coordinates as the original wheel event, with Core Graphics' Y axis.
+        wheelPoint = CGPoint(x: event.locationInWindow.x, y: screen.frame.height - event.locationInWindow.y)
+        motion.add(lines: event.scrollingDeltaY, at: CACurrentMediaTime())
+        if frames == nil {
+            let link = displayLink(target: self, selector: #selector(scrollFrame(_:)))
+            frames = link
+            link.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func scrollFrame(_ link: CADisplayLink) {
+        let points = motion.advance(to: link.targetTimestamp)
+        if points != 0, let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                           wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0) {
+            wheel.location = wheelPoint
+            wheel.timestamp = DispatchTime.now().uptimeNanoseconds
+            wheel.flags = []
+            wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            // Deliver only to this web view. WebKit still performs the scrolling.
+            if let part = NSEvent(cgEvent: wheel) { super.scrollWheel(with: part) }
+        }
+        if motion.isEmpty { stopWheel() }
+    }
+
+    func stopWheel() {
+        guard frames != nil else { return }
+        frames?.invalidate()
+        frames = nil
+        motion = WheelMotion()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        stopWheel()
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        stopWheel()
+        super.keyDown(with: event)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        stopWheel()
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     private func notes(_ sender: NSDraggingInfo) -> [URL] {
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],

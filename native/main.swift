@@ -3,7 +3,7 @@ import WebKit
 
 @MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     private var window: NSWindow!
-    private var web: WKWebView!
+    private var web: NoteWebView!
     private var folder: Folder?
     private var watcher: FolderWatch?
     private let printing = PrintJob()
@@ -56,6 +56,7 @@ import WebKit
         guard ready else { pendingFiles.append(contentsOf: urls); return }
         let paths = notes.accept(urls)
         guard !paths.isEmpty else { return }
+        web.stopWheel()
         web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('znote:open',{detail:paths}))",
             arguments: ["paths": paths], in: nil, in: .page, completionHandler: nil)
         window.makeKeyAndOrderFront(nil)
@@ -119,6 +120,7 @@ import WebKit
     }
 
     @objc private func command(_ sender: NSMenuItem) {
+        web.stopWheel()
         web.callAsyncJavaScript("window.znoteCommand?.(key)", arguments: ["key": sender.representedObject as? String ?? sender.keyEquivalent],
                                 in: nil, in: .page, completionHandler: nil)
     }
@@ -165,6 +167,11 @@ import WebKit
         }
         do {
             switch action {
+            case "noteViewport":
+                let rect = req["rect"] as? [Double] ?? []
+                web.noteViewport = rect.count == 4
+                    ? CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) : .zero
+                reply(true, nil)
             case "preferences":
                 let prefs = try data.prepare()
                 applyZoom(prefs.zoom)
@@ -322,6 +329,8 @@ import WebKit
         decisionHandler(allowed && navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel)
     }
 
+    func windowDidResignKey(_ notification: Notification) { web.stopWheel() }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         NSApp.terminate(nil)
         return false
@@ -331,6 +340,7 @@ import WebKit
         if !ready { return .terminateNow }
         if !closing {
             closing = true
+            web.stopWheel()
             web.callAsyncJavaScript("return await window.znoteClose?.() ?? true", arguments: [:], in: nil, in: .page) { result in
                 switch result {
                 case .success(let value):

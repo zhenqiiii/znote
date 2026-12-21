@@ -1194,6 +1194,7 @@ async function desktop(t, automatic = false) {
       window.calls.push(req)
       const { action, path } = req
       if (action === 'preferences') return prefs
+      if (action === 'noteViewport') return true
       if (action === 'migrate') {
         for (const record of req.states) states[record.path] = record
         Object.assign(prefs, req.prefs, { storageVersion: 1 })
@@ -1278,6 +1279,42 @@ async function desktop(t, automatic = false) {
   }
   return { page, menu, updates }
 }
+
+test('the Mac wheel area follows the visible note without sending updates while scrolling', async (t) => {
+  const { page } = await desktop(t)
+  const check = () =>
+    page.waitForFunction(() => {
+      const r = document.querySelector('.area').getBoundingClientRect()
+      const last = window.calls.findLast((c) => c.action === 'noteViewport')
+      return [r.x, r.y, r.width, r.height].every((v, i) => v === last?.rect?.[i])
+    })
+  await check()
+  await page.getByRole('button', { name: '收起侧边栏' }).click()
+  await page.waitForFunction(() => document.querySelector('.area').getBoundingClientRect().left === 0)
+  await check()
+  await page.setViewportSize({ width: 1090, height: 680 })
+  await check()
+  const area = page.locator('.area')
+  await area.locator('.ProseMirror').fill('滚动段落\n'.repeat(200))
+  await area.hover()
+  const count = () => page.evaluate(() => window.calls.filter((c) => c.action === 'noteViewport').length)
+  const before = await count()
+  await page.mouse.wheel(0, 230)
+  await page.waitForFunction(() => document.querySelector('.area').scrollTop > 0)
+  assert.equal(await count(), before)
+  for (const name of ['阅读预览', 'Markdown 源码', '富文本编辑']) {
+    const index = await count()
+    await page.getByRole('button', { name, exact: true }).click()
+    await check()
+    assert.ok((await count()) > index)
+  }
+  await page.evaluate(() => window.znoteCommand(','))
+  await page.locator('.settings-page').waitFor()
+  await check()
+  await page.getByRole('button', { name: '返回笔记' }).click()
+  await area.waitFor()
+  await check()
+})
 
 test('the settings page scrolls within a small desktop window and keeps the back button in view', async (t) => {
   const { page, updates } = await desktop(t)

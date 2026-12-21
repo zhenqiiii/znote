@@ -615,6 +615,20 @@ internal sealed class MainWindow : Form
         File.WriteAllText(longNote, original);
         OpenFiles([longNote]);
         await WaitFor("document.querySelectorAll('.ProseMirror p strong').length===500 && !document.querySelector('.busy')");
+        async Task Wheel(int distance)
+        {
+            var point = await core.ExecuteScriptAsync($$"""
+                (() => {
+                    const r = document.querySelector('.area.rich').getBoundingClientRect();
+                    return {type:'mouseWheel', x:r.x+r.width/2, y:r.y+r.height/2, deltaX:0, deltaY:{{distance}}};
+                })()
+                """);
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", point);
+        }
+        await Wheel(240);
+        await WaitFor("document.querySelector('.area.rich').scrollTop>100");
+        await Wheel(-480);
+        await WaitFor("document.querySelector('.area.rich').scrollTop<1");
         await core.ExecuteScriptAsync("document.querySelector('.area.rich').scrollTop=2800");
         await WaitFor("Math.abs(document.querySelector('.area.rich').scrollTop-2800)<2");
         await core.ExecuteScriptAsync("window.znoteCommand('prev')");

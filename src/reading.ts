@@ -3,9 +3,26 @@ import { Selection } from '@tiptap/pm/state'
 import { EditorView } from '@codemirror/view'
 import { NoteLexer } from './noteLexer'
 import { splitNote } from './markdown'
+import { macHost } from './platform'
 import type { LocalDoc, Mode } from './document'
 
 export type View = { area: HTMLElement; rich?: Editor; source?: EditorView; mode: Mode }
+
+// Keep the native wheel handler confined to the note, including after a
+// sidebar resize or zoom. Scrolling itself sends no geometry updates.
+function reportViewport(area: HTMLElement) {
+  const host = macHost
+  if (!host) return
+  const observer = new ResizeObserver(() => {
+    const { x, y, width, height } = area.getBoundingClientRect()
+    void host.postMessage({ action: 'noteViewport', rect: [x, y, width, height] })
+  })
+  observer.observe(area)
+  return () => {
+    observer.disconnect()
+    void host.postMessage({ action: 'noteViewport' })
+  }
+}
 
 // Top-level Markdown blocks correspond to the top-level nodes in both rendered views.
 // Keep the exact pixel offset as well, especially for long tables and code blocks.
@@ -121,7 +138,9 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
       stopRestore()
       changed()
     }, 900)
+  const stopReporting = reportViewport(area)
   return () => {
+    stopReporting?.()
     capture()
     clearTimeout(timer)
     clearTimeout(end)
