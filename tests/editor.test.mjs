@@ -2771,3 +2771,158 @@ test('a failed write in a background pane keeps its tab open and blocks closing 
   assert.equal(await page.getByRole('tab').count(), 2)
   assert.match(await page.locator('.pane.focused h1').textContent(), /暂未写入/)
 })
+
+test('a single split preview slides across pane boundaries and releases on the last target', async (t) => {
+  const { page, by, raw } = await setup(t)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const original = await raw(travel)
+  const file = (name) => page.locator('.root-files .file[title="旅行手记/' + name + '.md"]')
+  await file('行李清单').click({ button: 'right' })
+  await by('在右侧分屏打开').click()
+  await page.locator('.divider.x').waitFor()
+  await file('奈良一日游').click()
+  const source = page.getByRole('tab', { name: '奈良一日游.md' })
+  const preview = page.locator('.split-preview')
+  await preview.evaluate((el) => {
+    window.motion = []
+    el.addEventListener('transitionrun', (e) => {
+      if (!e.pseudoElement) window.motion.push(e.propertyName)
+    })
+  })
+  const [x, y] = await point(source)
+  const left = await page.locator('.work').first().boundingBox()
+  const right = await page.locator('.work').last().boundingBox()
+  const target = (side) => page.locator('.split-preview[data-drop="' + side + '"]').waitFor()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 13, y, { steps: 3 })
+  await page.mouse.move(left.x + left.width - 38, left.y + left.height / 2, { steps: 4 })
+  await target('right')
+  await page.waitForFunction(() => window.motion.includes('opacity'))
+  await page.mouse.move(left.x + left.width / 2, left.y + left.height - 28)
+  await target('bottom')
+  await page.waitForFunction(() => window.motion.includes('transform'))
+  await page.mouse.move(right.x + 32, right.y + right.height / 2)
+  await target('left')
+  await preview.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+  const box = await preview.boundingBox()
+  assert.ok(Math.abs(box.x - right.x) < 1 && Math.abs(box.width - right.width / 2) < 1)
+  assert.equal(await page.locator('.pane').count(), 2)
+  await page.mouse.move(right.x + right.width / 2, right.y + 10)
+  await page.mouse.up()
+  await page.locator('.divider.y').waitFor()
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.split-preview')).opacity === '0')
+  assert.equal(await page.locator('.pane').count(), 3)
+  assert.equal(
+    await page.locator('.pane.focused .tab.selected').getAttribute('title'),
+    '旅行手记/奈良一日游.md',
+  )
+  assert.equal(await raw(travel), original)
+})
+
+test('reduced motion skips split animations and cancelled drags leave the layout alone', async (t) => {
+  const { page, by } = await setup(t)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const tab = page.getByRole('tab')
+  const [x, y] = await point(tab)
+  const area = await page.locator('.work').boundingBox()
+  const preview = page.locator('.split-preview')
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 14, y, { steps: 3 })
+  for (const [side, offset] of [
+    ['left', 0.08],
+    ['center', 0.5],
+    ['right', 0.9],
+  ]) {
+    await page.mouse.move(area.x + area.width * offset, area.y + area.height / 2, { steps: 3 })
+    await page.locator('.split-preview[data-drop="' + side + '"]').waitFor()
+    assert.equal(await preview.evaluate((el) => getComputedStyle(el).transitionDuration), '0s')
+    assert.equal(await preview.evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
+  }
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.split-preview')).opacity === '0')
+  assert.equal(await page.locator('.pane').count(), 1)
+  await tab.click({ button: 'right' })
+  await by('向右分屏').click()
+  await by('关闭空白分屏').waitFor()
+  assert.equal(
+    await page.locator('.pane.focused').evaluate((el) => getComputedStyle(el).animationName),
+    'none',
+  )
+  assert.equal(
+    await page.locator('.divider').evaluate((el) => getComputedStyle(el, '::after').transitionDuration),
+    '0s',
+  )
+})
+
+test('divider bursts reuse dimensions, preserve the grab offset and commit the release before the next frame', async (t) => {
+  const { page, by } = await setup(t)
+  await page.getByRole('tab').click({ button: 'right' })
+  await by('向右分屏').click()
+  const handle = page.locator('.divider.x')
+  const box = await handle.boundingBox()
+  const origin = box.x + 1,
+    y = box.y + 80
+  await handle.evaluate((el) => {
+    el.addEventListener(
+      'pointerdown',
+      (e) => {
+        window.resizePointer = e.pointerId
+      },
+      { once: true },
+    )
+    window.firstEditor = document.querySelector('.ProseMirror')
+  })
+  await page.mouse.move(origin, y)
+  await page.mouse.down()
+  await page.mouse.move(origin + 55, y, { steps: 4 })
+  await page.waitForFunction(
+    (x) => Math.abs(document.querySelector('.divider.x').getBoundingClientRect().x - x) < 1,
+    box.x + 55,
+  )
+  const count = await handle.evaluate(
+    (el, { origin, y }) => {
+      const desk = el.parentElement
+      let reads = 0
+      const rect = desk.getBoundingClientRect.bind(desk)
+      desk.getBoundingClientRect = () => {
+        reads++
+        return rect()
+      }
+      const emit = (type, offset) =>
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            pointerId: window.resizePointer,
+            clientX: origin + offset,
+            clientY: y,
+            buttons: type === 'pointerup' ? 0 : 1,
+          }),
+        )
+      for (let i = 0; i < 64; i++) emit('pointermove', i * 2)
+      const previous = reads
+      delete desk.getBoundingClientRect
+      emit('pointerup', -37)
+      return previous
+    },
+    { origin, y },
+  )
+  assert.equal(count, 0)
+  await page.mouse.up()
+  await page.waitForFunction(
+    (x) => Math.abs(document.querySelector('.divider.x').getBoundingClientRect().x - x) < 1,
+    box.x - 37,
+  )
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  assert.ok(Math.abs((await handle.boundingBox()).x - box.x + 37) < 1)
+  assert.ok(await page.evaluate(() => window.firstEditor === document.querySelector('.ProseMirror')))
+  await page.reload()
+  await handle.waitFor()
+  assert.ok(Math.abs((await handle.boundingBox()).x - box.x + 37) < 1)
+  await handle.dblclick()
+  await page.waitForFunction(() => document.querySelector('.divider.x').ariaValueNow === '50')
+  await handle.press('ArrowLeft')
+  await page.waitForFunction(() => document.querySelector('.divider.x').ariaValueNow === '45')
+})

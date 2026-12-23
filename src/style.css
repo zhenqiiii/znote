@@ -2261,27 +2261,28 @@ dialog select {
   background: var(--soft);
   color: var(--secondary);
 }
-.pane[data-drop]::after {
+.split-preview {
+  --sx: 1;
+  --sy: 1;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  transform-origin: top left;
+  pointer-events: none;
+  opacity: 0;
+}
+.split-preview[data-drop] {
+  opacity: 1;
+}
+.split-preview::after {
   content: '';
   position: absolute;
-  inset: 38px 0 0;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border: 2px solid var(--accent);
-  border-radius: 8px;
-  z-index: 2;
-}
-.pane[data-drop='right']::after {
-  left: 50%;
-}
-.pane[data-drop='left']::after {
-  right: 50%;
-}
-.pane[data-drop='top']::after {
-  bottom: 50%;
-}
-.pane[data-drop='bottom']::after {
-  top: 50%;
+  /* Keep the outline and corner radii even in narrow nested splits. */
+  inset: calc(4px / var(--sy)) calc(4px / var(--sx));
+  border-radius: calc(8px / var(--sx)) / calc(8px / var(--sy));
+  border: solid var(--accent);
+  border-width: calc(2px / var(--sy)) calc(2px / var(--sx));
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
 }
 .divider {
   position: absolute;
@@ -2303,8 +2304,22 @@ dialog select {
   border-block: 4px solid transparent;
   cursor: row-resize;
 }
-.divider:is(:hover, :active, :focus-visible) {
+.divider::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
   background-color: var(--accent);
+  opacity: 0;
+}
+.divider:is(:hover, :active, :focus-visible)::after {
+  opacity: 1;
+}
+.divider.x:active::after {
+  transform: scaleX(3);
+}
+.divider.y:active::after {
+  transform: scaleY(3);
 }
 @container main (max-width: 345px) {
   .writing-controls + .zoom {

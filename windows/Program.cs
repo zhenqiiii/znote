@@ -632,6 +632,15 @@ internal sealed class MainWindow : Form
         if (config.Paths.Length != 1) throw new IOException("打开单文件不应添加笔记空间。");
         await Context(".tab.selected", "向右分屏");
         await WaitFor("document.querySelectorAll('.pane .ProseMirror').length===2 && !!document.querySelector('.divider.x')");
+        using var divider = JsonDocument.Parse(await core.ExecuteScriptAsync("""
+            (() => {
+                const r = document.querySelector('.divider.x').getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                return [{x, y}, {x: x - 30, y}];
+            })()
+            """));
+        await Drag(core, divider.RootElement[0], divider.RootElement[1]);
+        await WaitFor("Number(document.querySelector('.divider.x')?.ariaValueNow) < 50");
         await Context(".pane.focused .tab.selected", "合并全部分屏");
         await WaitFor("document.querySelectorAll('.pane').length===1 && document.querySelector('.ProseMirror h1')?.textContent==='Standalone'");
         await core.ExecuteScriptAsync("window.znoteCommand('f')");
