@@ -54,7 +54,7 @@ struct OpenNotes {
 
 @MainActor final class NoteWebView: WKWebView {
     var openNotes: (([URL]) -> Void)?
-    var noteViewport = CGRect.zero { didSet { stopWheel() } }
+    var noteViewports: [CGRect] = [] { didSet { if oldValue != noteViewports { stopWheel() } } }
     private var motion = WheelMotion()
     private var frames: CADisplayLink?
     private var wheelPoint = CGPoint.zero
@@ -62,7 +62,8 @@ struct OpenNotes {
     private func overNote(_ event: NSEvent) -> Bool {
         let p = convert(event.locationInWindow, from: nil)
         let y = isFlipped ? p.y : bounds.height - p.y
-        return noteViewport.contains(CGPoint(x: p.x / pageZoom, y: y / pageZoom))
+        let point = CGPoint(x: p.x / pageZoom, y: y / pageZoom)
+        return noteViewports.contains { $0.contains(point) }
     }
 
     override func scrollWheel(with event: NSEvent) {

@@ -85,7 +85,8 @@ internal sealed class Folder
         if (Images.Contains(ext) && size <= ImageLimit)
         {
             var type = ext == ".jpg" ? "jpeg" : ext[1..];
-            return new("image", size, $"data:image/{type};base64,{Convert.ToBase64String(File.ReadAllBytes(file.FullName))}");
+            var bytes = File.ReadAllBytes(file.FullName);
+            return new("image", size, $"data:image/{type};base64,{Convert.ToBase64String(bytes)}", Version(bytes));
         }
 
         if (size > TextLimit) return new("other", size);
@@ -119,10 +120,11 @@ internal sealed class Folder
         output.Flush(true);
     }
 
-    private string Save(string path, string text, string version)
+    private string Save(string path, byte[] bytes, string version, bool image = false)
     {
         var file = Resolve(path);
-        var bytes = Encode(text);
+        var limit = image ? ImageLimit : TextLimit;
+        if (bytes.Length > limit) throw new IOException("图片超过 24 MB，已取消保存。");
         if (File.GetAttributes(file).HasFlag(FileAttributes.ReadOnly))
             throw new IOException("这是只读文件，请另存副本。");
 
@@ -135,8 +137,22 @@ internal sealed class Folder
             if (OperatingSystem.IsWindows() &&
                 (!GetFileInformationByHandle(original.SafeFileHandle, out var info) || info.Links != 1))
                 throw new IOException("无法确认文件只有一个硬链接，请另存副本。");
-            if (original.Length > TextLimit || Convert.ToBase64String(SHA256.HashData(original)) != version)
+            if (original.Length > limit || Convert.ToBase64String(SHA256.HashData(original)) != version)
                 throw new IOException("文件已被其他程序修改。为保留两份内容，已暂停保存。");
+            if (image)
+            {
+                byte[] signature = Path.GetExtension(path).ToLowerInvariant() switch
+                {
+                    ".png" => [137, 80, 78, 71, 13, 10, 26, 10],
+                    ".jpg" or ".jpeg" => [255, 216, 255],
+                    _ => throw new IOException("暂不支持编辑这种图片。")
+                };
+                original.Position = 0;
+                var header = new byte[signature.Length];
+                original.ReadExactly(header);
+                if (!header.SequenceEqual(signature) || bytes.Length <= signature.Length || !bytes.AsSpan().StartsWith(signature))
+                    throw new IOException("图片格式与原文件不一致，已取消保存。");
+            }
             File.Replace(temp, file, null);
         }
         finally { File.Delete(temp); }
@@ -164,7 +180,9 @@ internal sealed class Folder
             case "list": return List(path, request.Hidden);
             case "read": return Read(path);
             case "write" when request.Text != null && request.Version != null && path != "":
-                return Save(path, request.Text, request.Version);
+                return Save(path, Encode(request.Text), request.Version);
+            case "writeImage" when request.Image != null && request.Version != null && path != "":
+                return Save(path, Convert.FromBase64String(request.Image), request.Version, true);
             case "create":
                 var destination = Resolve(path, true);
                 if (request.Dir) Directory.CreateDirectory(destination);

@@ -2242,3 +2242,231 @@ dialog select {
     height: 31px;
   }
 }
+
+.desk {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  container: main / inline-size;
+}
+.pane.focused {
+  z-index: 1;
+}
+.pane:not(.focused) .tab.selected {
+  background: var(--soft);
+  color: var(--secondary);
+}
+.pane[data-drop]::after {
+  content: '';
+  position: absolute;
+  inset: 38px 0 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  z-index: 2;
+}
+.pane[data-drop='right']::after {
+  left: 50%;
+}
+.pane[data-drop='left']::after {
+  right: 50%;
+}
+.pane[data-drop='top']::after {
+  bottom: 50%;
+}
+.pane[data-drop='bottom']::after {
+  top: 50%;
+}
+.divider {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+  background: var(--line);
+  background-clip: content-box;
+  outline: none;
+}
+.divider.x {
+  min-width: 9px;
+  margin-left: -4px;
+  border-inline: 4px solid transparent;
+  cursor: col-resize;
+}
+.divider.y {
+  min-height: 9px;
+  margin-top: -4px;
+  border-block: 4px solid transparent;
+  cursor: row-resize;
+}
+.divider:is(:hover, :active, :focus-visible) {
+  background-color: var(--accent);
+}
+@container main (max-width: 345px) {
+  .writing-controls + .zoom {
+    display: none;
+  }
+  .status .writing-controls small {
+    display: none;
+  }
+}
+@container main (max-width: 245px) {
+  .writing-controls .tool {
+    font-size: 0;
+    gap: 0;
+    padding: 0;
+    width: 27px;
+  }
+  .find {
+    overflow-x: auto;
+  }
+}
+
+dialog:is([aria-label='编辑图片'], [aria-label='查看大图']) {
+  width: min(1080px, 95vw);
+  height: min(850px, 93vh);
+}
+dialog:is([aria-label='编辑图片'], [aria-label='查看大图']) section {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px 18px;
+  gap: 10px;
+}
+.image-tools {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  color: var(--text);
+}
+.draw-tools,
+.draw-options,
+.draw-history,
+.draw-colors,
+.draw-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.draw-tools,
+.draw-options {
+  overflow-x: auto;
+}
+.draw-tools > .tool {
+  gap: 5px;
+  width: auto;
+  padding-inline: 9px;
+  height: 32px;
+}
+.draw-history,
+.draw-size {
+  margin-left: auto;
+}
+.draw-options {
+  min-height: 43px;
+  font-size: 13px;
+  padding: 4px;
+  gap: 12px;
+}
+.draw-colors {
+  gap: 10px;
+  padding-right: 8px;
+}
+.draw-colors button {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid #0002;
+}
+.draw-colors button[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.draw-options input {
+  width: 100px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.draw-options textarea {
+  width: 250px;
+  min-width: 115px;
+  height: 30px;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  outline-color: var(--accent);
+  color: var(--ink);
+  background: var(--field);
+  font: inherit;
+}
+.image-stage {
+  flex: 1;
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  background: var(--side);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  overflow: auto;
+  container-type: size;
+}
+.image-stage canvas,
+.image-stage img {
+  flex: none;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: zoom-in;
+}
+.image-stage canvas {
+  touch-action: none;
+  background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+.image-stage.enlarged {
+  align-items: flex-start;
+}
+.image-stage.enlarged img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.image-stage + footer {
+  margin-top: 0;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.image-stage + footer .left {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 780px) {
+  .draw-tools > .tool span,
+  .draw-size {
+    display: none;
+  }
+  .draw-options,
+  .draw-colors {
+    gap: 6px;
+  }
+  .draw-options input {
+    width: 65px;
+  }
+  .draw-options textarea {
+    flex: 1;
+  }
+}
+@media (max-height: 490px) {
+  dialog[aria-label='编辑图片'] section {
+    gap: 4px;
+    padding: 6px 12px;
+  }
+}

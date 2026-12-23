@@ -80,7 +80,7 @@ struct Folder: Sendable {
         guard attr[.type] as? FileAttributeType == .typeRegular else { return other }
         if let mime = Folder.images[ext], size <= Folder.imageLimit {
             let data = try Data(contentsOf: url)
-            return ["kind": "image", "size": size,
+            return ["kind": "image", "size": size, "version": Folder.version(data),
                     "content": "data:image/" + mime + ";base64," + data.base64EncodedString()]
         }
         guard size <= Folder.textLimit else { return other }
@@ -91,17 +91,34 @@ struct Folder: Sendable {
     }
 
     func write(_ path: String, text: String, version: String) throws -> String {
-        let url = try resolve(path)
         let data = Data(text.utf8)
         guard data.count <= Folder.textLimit else { throw NoteError("文件超过 4 MB，请缩短内容后保存。") }
+        return try replace(path, data: data, version: version)
+    }
+
+    private func replace(_ path: String, data: Data, version: String, image: Bool = false) throws -> String {
+        let url = try resolve(path)
         let attr = try fm.attributesOfItem(atPath: url.path)
         guard attr[.type] as? FileAttributeType == .typeRegular, fm.isWritableFile(atPath: url.path),
               attr[.referenceCount] as? Int == 1 else {
             throw NoteError("不能直接覆盖只读文件或硬链接，请另存副本。")
         }
-        guard (attr[.size] as? Int ?? 0) <= Folder.textLimit,
-              Folder.version(try Data(contentsOf: url)) == version else {
+        let limit = image ? Folder.imageLimit : Folder.textLimit
+        guard (attr[.size] as? Int ?? 0) <= limit else { throw NoteError("文件已改变，已暂停保存。") }
+        let previous = try Data(contentsOf: url)
+        guard Folder.version(previous) == version else {
             throw NoteError("文件已被其他程序修改。为保留两份内容，已暂停保存。")
+        }
+        if image {
+            let signature: [UInt8]
+            switch url.pathExtension.lowercased() {
+            case "png": signature = [137, 80, 78, 71, 13, 10, 26, 10]
+            case "jpg", "jpeg": signature = [255, 216, 255]
+            default: throw NoteError("暂不支持编辑这种图片。")
+            }
+            guard previous.starts(with: signature), data.starts(with: signature), data.count > signature.count else {
+                throw NoteError("图片格式与原文件不一致，已取消保存。")
+            }
         }
         try data.write(to: url, options: .atomic)
         // Some volumes give the replacement file a new birth date. A volume that
@@ -139,6 +156,12 @@ struct Folder: Sendable {
         case "write":
             guard let text = request["text"] as? String, let version = request["version"] as? String else { break }
             return try write(path, text: text, version: version)
+        case "writeImage":
+            guard let version = request["version"] as? String, let encoded = request["image"] as? String,
+                  let bytes = Data(base64Encoded: encoded), bytes.count <= Folder.imageLimit else {
+                throw NoteError("无法保存图片，请检查格式和大小。")
+            }
+            return try replace(path, data: bytes, version: version, image: true)
         case "create":
             let url = try resolve(path, new: true)
             if request["dir"] as? Bool == true {

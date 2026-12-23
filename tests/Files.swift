@@ -62,7 +62,7 @@ import Foundation
         try old.update { $0.automaticUpdates = true; $0.zoom = 90 }
         try old.saveState(WorkspaceState(path: a, sort: "modified-desc"))
         try old.saveState(WorkspaceState(path: a, attachments: AttachmentLocation(anchor: "workspace", path: "资料/图片")))
-        try old.saveState(WorkspaceState(path: a, tabs: ["研究.md", "计划.md"], unnamed: ["计划.md"],
+        try old.saveState(WorkspaceState(path: a, tabs: ["研究.md", "计划.md"], layout: "split", unnamed: ["计划.md"],
             positions: ["研究.md": ReadingPosition(mode:"rich", scroll:313.5, cursor:21, block:3)]))
         try old.saveState(WorkspaceState(path: a, stars: []))
         _ = try old.forget(b)
@@ -85,6 +85,7 @@ import Foundation
         assert(newState.attachments?.anchor == "workspace" && newState.attachments?.path == "资料/图片")
         assert(second.attachments == nil)
         assert(newState.tabs == ["研究.md", "计划.md"] && newState.positions?["研究.md"]?.scroll == 313.5)
+        assert(newState.layout == "split")
         assert(newState.positions?["研究.md"]?.cursor == 21 && newState.unnamed == ["计划.md"])
         assert(!defaults.bool(forKey: "automaticUpdates") && defaults.stringArray(forKey: "workspaces") == [a,b])
         let damaged = old.directory.appendingPathComponent("settings.json")
@@ -205,6 +206,23 @@ import Foundation
         let all = try folder.list("",hidden:true)
         assert(all.count == visible.count + 1)
         assert(!all.contains(where: { $0["path"] as? String == "link" && $0["dir"] as? Bool == true }))
+        let photo = "标注.png"
+        let original = Data([137,80,78,71,13,10,26,10,0,1])
+        let edited = original + Data([2,3,4])
+        _ = try folder.perform(["action":"create", "path":photo, "image":original.base64EncodedString()])
+        let photoVersion = try folder.read(photo)["version"] as! String
+        func edit(_ path: String, _ data: Data, _ version: String) throws {
+            _ = try folder.perform(["action":"writeImage", "path":path, "version":version,
+                                    "image":data.base64EncodedString()])
+        }
+        try edit(photo, edited, photoVersion)
+        expectFailure("stale image") { try edit(photo, original, photoVersion) }
+        expectFailure("invalid image") { try edit(photo, Data([1]), Folder.version(edited)) }
+        expectFailure("image to Markdown") { try edit("文档/保留.md", edited, newer["version"] as! String) }
+        expectFailure("image outside workspace") { try edit("../标注.png", edited, photoVersion) }
+        expectFailure("missing original") { try edit("missing.png", edited, photoVersion) }
+        let imageResult = try Data(contentsOf: folder.resolve(photo))
+        assert(imageResult == edited)
         try fileActions(folder)
         print("PASS: local files, Unicode, BOM, CRLF, permissions, duplicates, conflicts, move, trash guards, links, binary, hidden")
         try workspaces(folder.root)

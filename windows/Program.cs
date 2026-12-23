@@ -346,6 +346,27 @@ internal sealed class MainWindow : Form
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 { throw new IOException("无法打开这个目录，请检查位置或访问权限。", e); }
             }
+            if (message.Action == "copyImage" && message.Image != null)
+            {
+                using var stream = new MemoryStream(Convert.FromBase64String(message.Image));
+                using var picture = new Bitmap(stream);
+                Clipboard.SetImage(picture);
+                return true;
+            }
+            if (Path.IsPathFullyQualified(message.Path) && message.Name is string image &&
+                message.Action is "writeImage" or "copyPath" or "reveal")
+            {
+                notes.Resolve(message.Path);
+                if (!Path.IsPathFullyQualified(image) || image.StartsWith("//") || image.Contains('\\') || !Folder.IsImage(image))
+                    throw new IOException("图片路径无效。");
+                folder = new Folder(Path.GetDirectoryName(image)!);
+                message = message with { Path = Path.GetFileName(image), Token = folder.Token };
+                var target = folder.Resolve(message.Path);
+                if (message.Action == "writeImage" && MessageBox.Show(this,
+                    "允许修改笔记空间外的原图吗？\n" + target, "Znote", MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+                    throw new IOException("已取消保存。");
+            }
             if (Path.IsPathFullyQualified(message.Path) && message.Action != "reveal")
                 return notes.Perform(message);
             if (message.Action == "copyPath")
@@ -584,12 +605,35 @@ internal sealed class MainWindow : Form
             throw new IOException($"检查失败 {expression}，界面提示 {message}");
         }
         if (Math.Abs(web.ZoomFactor - 1.3) > 0.01) throw new IOException("整窗缩放未生效。");
+        async Task Context(string selector, string label)
+        {
+            await core.ExecuteScriptAsync($$"""
+                document.querySelector({{JsonSerializer.Serialize(selector)}}).dispatchEvent(new MouseEvent(
+                    'contextmenu',{bubbles:true,cancelable:true,button:2,clientX:280,clientY:110}))
+                """);
+            var button = $"[...document.querySelectorAll('.menu button')].find(b=>b.textContent==={JsonSerializer.Serialize(label)})";
+            await WaitFor($"!!{button}");
+            await core.ExecuteScriptAsync($"{button}.click()");
+        }
+        var picture = Path.Combine(SamplePath, "旅行手记", "京都秋色.jpg");
+        var previous = File.ReadAllBytes(picture);
+        await Context(".note-image img[alt='京都秋色']", "编辑图片");
+        await WaitFor("document.querySelector('dialog canvas')?.width>document.querySelector('dialog canvas')?.height");
+        await core.ExecuteScriptAsync("document.querySelector('dialog [aria-label=顺时针旋转]').click()");
+        await WaitFor("document.querySelector('dialog canvas').width<document.querySelector('dialog canvas').height");
+        await core.ExecuteScriptAsync("document.querySelector('dialog .primary').click()");
+        await WaitFor("!document.querySelector('dialog') && document.querySelector('.note-image img[alt=京都秋色]').naturalHeight>1000");
+        if (File.ReadAllBytes(picture).SequenceEqual(previous)) throw new IOException("图片没有保存到原文件。");
         var extra = Path.Combine(data, "Only.md");
         File.Copy(Path.Combine(SamplePath, "旅行手记", "京都秋色.jpg"), Path.Combine(data, "image.jpg"));
         File.WriteAllText(extra, "# Standalone\n\n![image](image.jpg)\n\nTest text");
         OpenFiles([extra]);
         await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='Standalone' && document.querySelector('.ProseMirror img')?.naturalWidth>0");
         if (config.Paths.Length != 1) throw new IOException("打开单文件不应添加笔记空间。");
+        await Context(".tab.selected", "向右分屏");
+        await WaitFor("document.querySelectorAll('.pane .ProseMirror').length===2 && !!document.querySelector('.divider.x')");
+        await Context(".pane.focused .tab.selected", "合并全部分屏");
+        await WaitFor("document.querySelectorAll('.pane').length===1 && document.querySelector('.ProseMirror h1')?.textContent==='Standalone'");
         await core.ExecuteScriptAsync("window.znoteCommand('f')");
         await WaitFor("!!document.querySelector('.find input')");
         await core.ExecuteScriptAsync("""

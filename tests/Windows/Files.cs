@@ -68,7 +68,7 @@ static void TestMigration(string root)
     updates.SetEnabled(true);
     data.SaveState(new(a, Sort: "created-asc"));
     data.SaveState(new(a, Attachments: new("workspace", "资料/图片")));
-    data.SaveState(new(a, Tabs: ["研究.md","计划.md"], Unnamed: ["计划.md"],
+    data.SaveState(new(a, Tabs: ["研究.md","计划.md"], Layout: "split", Unnamed: ["计划.md"],
         Positions: new() { ["研究.md"] = new("rich", 313.5, 21, 3) }));
     data.SaveState(new(a, Stars: []));
     data.Update(s => s.Apply(new(Zoom: 90)));
@@ -92,7 +92,7 @@ static void TestMigration(string root)
     Check(reopened.Preferences.WorkspaceNames?.Count == 0 && reopened.Preferences.LastFolder == a, "Reset lost path.");
     Check(reopened.State(a).Sort == "created-asc" && reopened.State(b).Sort == null, "Workspace order leaked.");
     var record = reopened.State(a);
-    Check(record.Tabs is ["研究.md", "计划.md"] && record.Unnamed is ["计划.md"]
+    Check(record.Layout == "split" && record.Tabs is ["研究.md", "计划.md"] && record.Unnamed is ["计划.md"]
         && record.Positions?["研究.md"] == new ReadingPosition("rich", 313.5, 21, 3), "Tab position lost.");
     Check(reopened.State(a).Attachments == new AttachmentLocation("workspace", "资料/图片")
         && reopened.State(b).Attachments == null, "Workspace attachment location leaked.");
@@ -212,6 +212,19 @@ try
     Check(((Document)Send(new(12, "read", "bad.txt"))).Kind == "other", "Invalid UTF-8 accepted.");
     Send(new(13, "create", "猫.png", Image:"AQIDBA=="));
     Check(((Document)Send(new(14,"read","猫.png"))).Content == "data:image/png;base64,AQIDBA==", "Image mismatch.");
+    const string photo = "标注.png";
+    byte[] initial = [137,80,78,71,13,10,26,10,0,1];
+    byte[] edited = [..initial,2,3,4];
+    Send(new(71,"create",photo,Image:Convert.ToBase64String(initial)));
+    var imageVersion = ((Document)Send(new(72,"read",photo))).Version;
+    var edit = new Request(73,"writeImage",photo,Version:imageVersion,Image:Convert.ToBase64String(edited));
+    var editedVersion = (string)Send(edit);
+    Reject(() => Send(edit with { Image = Convert.ToBase64String(initial) }));
+    Reject(() => Send(edit with { Version = editedVersion, Image = "AQIDBA==" }));
+    Reject(() => Send(edit with { Path = "工作/结果.md", Version = ((Document)Send(new(74,"read","工作/结果.md"))).Version }));
+    Reject(() => Send(edit with { Path = "../标注.png" }));
+    Reject(() => Send(edit with { Path = "missing.png" }));
+    Check(File.ReadAllBytes(folder.Resolve(photo)).SequenceEqual(edited), "Image was not updated in place.");
     foreach (var invalid in new[] {"../file", "a\\b", "C:/test", "/file", "file:stream", "nul.txt", "a.", "LPT1"})
         Reject(() => Send(new(15, "create", invalid)));
     Reject(() => folder.Perform(new(16, "list", Token:"old")));

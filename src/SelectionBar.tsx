@@ -1,8 +1,39 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high))
+
+// A press can reach the toolbar before the browser reports the last Shift+Arrow.
+// Read both ends in their original order so backwards selections stay backwards.
+function prepareSelection(editor: Editor) {
+  if (editor.isDestroyed) return false
+  const { view } = editor
+  const { selection, doc } = view.state
+  // Keyboard focus can move to the toolbar. Keep the editor's stored selection
+  // in that case, and leave table and node selections to their own handlers.
+  if (!view.hasFocus() || !(selection instanceof TextSelection)) return true
+  const live = view.dom.ownerDocument.getSelection()
+  if (
+    view.composing ||
+    !live?.anchorNode ||
+    !live.focusNode ||
+    live.rangeCount !== 1 ||
+    live.isCollapsed ||
+    !view.dom.contains(live.anchorNode) ||
+    !view.dom.contains(live.focusNode)
+  )
+    return false
+  const anchor = view.posAtDOM(live.anchorNode, live.anchorOffset, 1)
+  const head = view.posAtDOM(live.focusNode, live.focusOffset, 1)
+  if (anchor < 0 || head < 0 || anchor === head) return false
+  if (selection.anchor === anchor && selection.head === head) return true
+  const next = TextSelection.between(doc.resolve(anchor), doc.resolve(head))
+  if (next.empty) return false
+  if (!next.eq(selection)) view.dispatch(view.state.tr.setSelection(next))
+  return true
+}
 
 // Anchor to the rendered selection, including wrapped lines. Keep the bar out of
 // the scrolling editor so the first line can use the space above the paper.
@@ -179,12 +210,13 @@ export function SelectionBar({
         button.click()
       }}
       onClickCapture={(event) => {
+        const button = (event.target as Element).closest('button')
+        if (!button || button.closest('dialog')) return
         // Keyboard and programmatic clicks have detail 0. Only consume the matching mouse release.
-        if (event.detail > 0 && pressed.current?.contains(event.target as Node)) {
-          pressed.current = null
-          event.preventDefault()
-          event.stopPropagation()
-        }
+        if (event.detail > 0 && pressed.current === button) pressed.current = null
+        else if (prepareSelection(editor)) return
+        event.preventDefault()
+        event.stopPropagation()
       }}
       onMouseDown={(e) => {
         if (!(e.target as Element).closest('dialog')) e.preventDefault()

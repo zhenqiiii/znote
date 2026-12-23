@@ -33,6 +33,8 @@ import {
   Image,
   MoreHorizontal,
   PanelLeft,
+  PanelRight,
+  PanelBottom,
   Pencil,
   RefreshCw,
   Search,
@@ -89,6 +91,7 @@ type Props = {
   hidden: boolean
   defaultDir: string
   open: (path: string) => void
+  split: (path: string, side: 'right' | 'bottom') => void
   pick: (sample?: boolean) => void
   reopen: (path: string) => void
   forget: (path: string) => void
@@ -631,6 +634,19 @@ export function Sidebar(props: Props) {
       </div>
       {context && item && (
         <Menu at={context} close={() => setContext(undefined)}>
+          {!item.dir && !item.link && (
+            <>
+              <button onClick={() => props.split(item.path, 'right')}>
+                <PanelRight />
+                在右侧分屏打开
+              </button>
+              <button onClick={() => props.split(item.path, 'bottom')}>
+                <PanelBottom />
+                在下方分屏打开
+              </button>
+              <hr />
+            </>
+          )}
           {item.dir ? (
             <>
               <button onClick={() => props.create(item.path, 'file')}>

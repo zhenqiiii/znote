@@ -50,6 +50,7 @@ import { type FindRequest, literal } from './search'
 import { printNote, renderedMatches } from './print'
 import { useFiles } from './useFiles'
 import { Pane } from './Pane'
+import { useImageMenu } from './ImageMenu'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
 import { useUpdates } from './Updates'
@@ -120,6 +121,7 @@ function App() {
     message(text)
     timer.current = window.setTimeout(() => message(''), 4000)
   }
+  const images = useImageMenu(session, notify, refreshTree)
   const begin = () => {
     if (lock.current) return false
     setBusy(true)
@@ -145,14 +147,26 @@ function App() {
   }
   const back = () => setSettings(undefined)
 
-  async function navigate(p: string, index?: number, force = false, find?: FindRequest) {
+  async function navigate(
+    p: string,
+    index?: number,
+    force = false,
+    find?: FindRequest,
+    side?: 'right' | 'bottom',
+  ) {
     if (!session || !begin()) return
     try {
       const requested = session.get(p)
       if (!force && !(await prepare())) return
       if (requested) p = requested.path
       if (force && doc?.dirty && !doc.error) return
+      const target = session.layout.current
       const tab = await session.open(p, index, force)
+      if (side && doc)
+        session.rearrange(() => {
+          if (tab !== doc && target.tabs.includes(doc)) target.selected = doc
+          session.layout.move(tab, target, side)
+        })
       if (find?.offset != null && tab.mode !== 'source') {
         // Markdown-only matches (e.g. a link destination) have no rendered text.
         const query = find.query!
@@ -174,7 +188,7 @@ function App() {
 
   async function activate(action: 'pick' | 'sample' | 'start' | 'workspace', savedPath = '') {
     if (!begin()) return
-    const area = document.querySelector<HTMLElement>('.work')
+    const area = document.querySelector<HTMLElement>('.desk')
     if (area) area.inert = true
     try {
       if (!(await prepare(true))) return
@@ -282,13 +296,13 @@ function App() {
     return true
   }
 
-  async function prepare(all = false, auto = true) {
+  async function prepare(all = false, auto = true, target = doc) {
     if (!session || !folder) return true
-    if (!(await (all ? session.flushAll() : session.flush()))) return false
-    if (auto && doc && session.unnamed.has(doc.path) && folder.rename) {
-      const title = initialTitle(doc.text)
+    if (!(await (all ? session.flushAll() : session.flush(target)))) return false
+    if (auto && target && session.unnamed.has(target.path) && folder.rename) {
+      const title = initialTitle(target.text)
       if (title) {
-        const old = doc.path
+        const old = target.path
         try {
           const dest = await notePath(folder, parent(old), title, old)
           if (dest === old || !(await relocate(old, dest))) {
@@ -296,7 +310,7 @@ function App() {
             session.remember()
           }
         } catch (error) {
-          if (doc.dirty || doc.composing) return false
+          if (target.dirty || target.composing) return false
           session.unnamed.delete(old)
           session.remember()
           notify('已保留「' + base(old) + '」。' + errorText(error))
@@ -308,7 +322,7 @@ function App() {
   async function closeTab(tab: LocalDoc) {
     if (!session || !begin()) return
     try {
-      const ok = tab === doc ? await prepare() : await session.flush(tab)
+      const ok = await prepare(false, true, tab)
       if (!ok) {
         session.visit(tab)
         return
@@ -407,10 +421,10 @@ function App() {
     }
   }
 
-  const save = async (automatic = false) => {
-    if (!doc || doc.data.kind !== 'text' || !begin()) return
+  const save = async (automatic = false, target = doc) => {
+    if (!target || target.data.kind !== 'text' || !begin()) return
     try {
-      if ((await prepare()) && !automatic) notify('已保存到本地')
+      if ((await prepare(false, true, target)) && !automatic) notify('已保存到本地')
     } catch (e) {
       notify(errorText(e))
     } finally {
@@ -418,23 +432,18 @@ function App() {
     }
   }
 
+  // A writer may move to another pane before the new note finishes saving.
+  const pendingTitle =
+    session?.unnamed.size && folder?.rename && !session.tabs.some((t) => t.dirty || t.composing)
+      ? session.tabs.find((t) => session.unnamed.has(t.path) && !t.error && initialTitle(t.text))
+      : undefined
   useEffect(() => {
-    if (
-      !doc ||
-      !session?.unnamed.has(path) ||
-      doc.dirty ||
-      doc.error ||
-      busy ||
-      modal ||
-      prompt ||
-      !initialTitle(doc.text)
-    )
-      return
+    if (!pendingTitle || busy || modal || prompt || images.editing) return
     const timer = setTimeout(() => {
-      if (!doc.dirty && !doc.composing) void save(true)
+      if (!pendingTitle.dirty && !pendingTitle.composing) void save(true, pendingTitle)
     }, 500)
     return () => clearTimeout(timer)
-  }, [doc, path, doc?.revision, doc?.dirty, busy, modal, prompt])
+  }, [pendingTitle, pendingTitle?.revision, busy, modal, prompt, images.editing])
 
   async function output(action: 'pdf' | 'print') {
     if (!doc || !begin()) return
@@ -460,6 +469,10 @@ function App() {
   }, [])
   useEffect(() => {
     const command = (key: string) => {
+      if (images.editing && key === 's') {
+        document.querySelector<HTMLButtonElement>('dialog[aria-label="编辑图片"] .primary')?.click()
+        return
+      }
       if (modal || lock.current || document.querySelector('dialog[open]')) return
       if (key === ',') return openSettings('files')
       if (settings && !isZoomKey(key)) {
@@ -473,6 +486,8 @@ function App() {
       if (key === 'o') void activate('pick')
       if ((key === 'n' || key === 't') && folder) ask('file')
       if (key === 'w' && doc) void closeTab(doc)
+      if (key === 'w' && !doc && session && session.tabs.length)
+        session.rearrange(() => session.layout.collapse(session.layout.current))
       if (key === 'f' && doc?.data.kind === 'text') setFind({})
       if ((key === 'next' || key === 'prev') && session && doc) {
         const { tabs } = session
@@ -519,8 +534,8 @@ function App() {
       command(key)
     }
     const close = async () => {
-      if (!begin()) return false
-      const area = document.querySelector<HTMLElement>('.work')
+      if (images.editing || !begin()) return false
+      const area = document.querySelector<HTMLElement>('.desk')
       if (area) area.inert = true
       try {
         if (!(await prepare(true, false))) {
@@ -537,10 +552,10 @@ function App() {
     }
     const unload = (e: BeforeUnloadEvent) => {
       session?.remember()
-      if (session?.tabs.some((t) => t.dirty)) {
+      if (images.editing || session?.tabs.some((t) => t.dirty)) {
         e.preventDefault()
         e.returnValue = true
-        void session.flushAll()
+        void session?.flushAll()
       }
     }
     window.znoteCommand = command
@@ -601,6 +616,7 @@ function App() {
           defaultDir={dir}
           selectDir={selectDir}
           open={navigate}
+          split={(p, side) => navigate(p, undefined, false, undefined, side)}
           pick={(sample) => activate(sample ? 'sample' : 'pick')}
           reopen={(path) => activate('workspace', path)}
           forget={forget}
@@ -610,7 +626,7 @@ function App() {
           collapse={() => collapse(true)}
           refreshTree={() => {
             refreshTree()
-            if (doc) void session?.reload(doc)
+            if (session) for (const tab of session.layout.visible) void session.reload(tab)
           }}
           star={star}
           stars={stars}
@@ -641,7 +657,7 @@ function App() {
         />
       )}
       {/* Keep the editor mounted so returning from settings preserves history and position. */}
-      <main hidden={!!settings} inert={!!settings}>
+      <main hidden={!!settings} inert={!!settings} onContextMenuCapture={images.context}>
         <div className="top" data-drag>
           {hide && folder && <Tool label="展开侧边栏" icon={PanelLeft} onClick={() => collapse(false)} />}
           <Tool
@@ -775,39 +791,50 @@ function App() {
             </div>
           )}
         </div>
-        {session && session.tabs.length > 0 && (
+        {session && session.tabs.length > 0 ? (
           <Tabs
-            tabs={session.tabs}
-            active={doc}
+            session={session}
             open={navigate}
             close={closeTab}
-            reorder={(tabs) => {
-              session.tabs = tabs
-              session.remember()
-              redraw()
+            clear={() => {
+              setFind(undefined)
+              selectDir('')
+              resumeEditing.current = false
             }}
             create={() => ask('file')}
-          />
-        )}
-        {doc && session ? (
-          <Pane
-            remember={session.remember}
-            find={find}
-            closeFind={() => setFind(undefined)}
-            key={doc.id}
-            active={!settings}
-            resumeEditing={resumeEditing.current}
-            doc={doc}
-            open={navigate}
-            notify={notify}
-            refresh={refreshTree}
-            copy={() => ask('copy', standalone ? '' : parent(path))}
-            discard={() => ask('discard')}
-            outline={outline}
-            closeOutline={closeOutline}
-            zoom={zoom}
-            attachments={attachments}
-          />
+          >
+            {(tab, current) =>
+              tab ? (
+                <Pane
+                  remember={session.remember}
+                  find={current ? find : undefined}
+                  closeFind={() => setFind(undefined)}
+                  key={tab.id}
+                  active={current && !settings}
+                  resumeEditing={resumeEditing.current}
+                  doc={tab}
+                  open={navigate}
+                  notify={notify}
+                  refresh={refreshTree}
+                  copy={() => ask('copy', standalone ? '' : parent(path))}
+                  discard={() => ask('discard')}
+                  outline={current && outline}
+                  closeOutline={closeOutline}
+                  zoom={zoom}
+                  attachments={attachments}
+                />
+              ) : (
+                <div className="blank">
+                  <FolderOpen size={33} />
+                  <p>从侧栏打开文件，或把标签拖到这里。</p>
+                  <button className="primary" onClick={() => ask('file')}>
+                    <FilePlus2 />
+                    新建笔记
+                  </button>
+                </div>
+              )
+            }
+          </Tabs>
         ) : (
           !busy && (
             <div className="blank">
@@ -830,6 +857,7 @@ function App() {
           )
         )}
       </main>
+      {images.ui}
       {settings && folder && (
         <SettingsPage
           appearance={appearance.section}

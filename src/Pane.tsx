@@ -126,12 +126,15 @@ export function Pane({
   const wasActive = useRef(active)
   useLayoutEffect(() => {
     // The editor knows the saved selection. Focusing its DOM node resets the caret.
-    if (active && !wasActive.current && resumeEditing) {
+    if (active && !wasActive.current && (resumeEditing || doc.focus)) {
       ed.current?.view.focus()
       source.current?.focus()
+      doc.focus = false
+    } else if (!active && wasActive.current && area.current?.contains(document.activeElement)) {
+      ;(document.activeElement as HTMLElement)?.blur()
     }
     wasActive.current = active
-  }, [active, resumeEditing])
+  }, [active, resumeEditing, doc])
   const changeMode = (m: Mode) => {
     if (m !== 'source') {
       try {
@@ -202,7 +205,7 @@ export function Pane({
         setEditor(current.rich)
       }
       setView(current)
-      const stop = trackPosition(doc, current, () => persist.current())
+      const stop = trackPosition(doc, current, () => persist.current(), active)
       persist.current()
       return () => {
         stop()
@@ -290,7 +293,7 @@ export function Pane({
           event.currentTarget.value = ''
         }}
       />
-      <div className="work">
+      <div className="work" data-doc={doc.id}>
         {data.kind === 'text' && (
           <div
             className={'area ' + mode + (mode === 'preview' ? ' paper' : '')}

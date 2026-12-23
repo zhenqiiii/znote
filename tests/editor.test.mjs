@@ -628,6 +628,61 @@ test('only show formatting for selected text and keep it attached to that text',
   assert.equal(await bar.count(), 0)
 })
 
+test('formatting uses the visible range even before the last selectionchange arrives', async (t) => {
+  const { page, editor, raw, by, save } = await setup(t)
+  await raw(travel, '还好吧，测试一下')
+  await page.reload()
+  const paragraph = editor.locator('p')
+  await paragraph.click()
+  await paragraph.evaluate((p) => getSelection().setBaseAndExtent(p.firstChild, 8, p.firstChild, 5))
+  const underline = by('下划线 (' + labelKey + 'U)')
+  await underline.waitFor()
+  const result = await underline.evaluate((button) => {
+    // Extend the selection and press in the same task, before the browser
+    // delivers the selectionchange that would normally update the editor.
+    const selection = getSelection()
+    const before = selection.toString()
+    selection.extend(selection.focusNode, 4)
+    const visible = selection.toString()
+    const pointer = { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }
+    button.dispatchEvent(new PointerEvent('pointerdown', pointer))
+    const formatted = document.querySelector('.ProseMirror u')?.textContent
+    button.dispatchEvent(new PointerEvent('pointerup', pointer))
+    return { before, visible, formatted, selected: selection.toString() }
+  })
+  assert.deepEqual(result, {
+    before: '试一下',
+    visible: '测试一下',
+    formatted: '测试一下',
+    selected: '测试一下',
+  })
+  await save()
+  assert.equal((await raw(travel)).trim(), '还好吧，<u>测试一下</u>')
+})
+
+test('a shrinking or cleared selection cannot format the old range', async (t) => {
+  const { page, editor, raw, by } = await setup(t)
+  await raw(travel, '选中正文，保留标点')
+  await page.reload()
+  const paragraph = editor.locator('p')
+  await paragraph.click()
+  await paragraph.evaluate((p) => getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 5))
+  const bold = by('加粗 (' + labelKey + 'B)')
+  await bold.waitFor()
+  const marked = await bold.evaluate((button) => {
+    const selection = getSelection()
+    selection.extend(selection.focusNode, 4)
+    button.click()
+    const text = document.querySelector('.ProseMirror strong')?.textContent
+    selection.collapseToEnd()
+    button.click()
+    return text
+  })
+  assert.equal(marked, '选中正文')
+  assert.deepEqual(await paragraph.locator('strong').allTextContents(), ['选中正文'])
+  assert.equal(await paragraph.textContent(), '选中正文，保留标点')
+})
+
 test('formatting responds on press, survives a short drag and never toggles twice on release', async (t) => {
   const { page, editor, raw, by, save } = await setup(t)
   await raw(travel, '还好吧，测试一下')
@@ -2408,4 +2463,311 @@ test('reopening a tab restores its own caret, with scroll and mode saved outside
   await page.waitForFunction(() => document.querySelector('.cm-scroller')?.scrollTop > 500)
   await by('阅读预览').click()
   await page.waitForFunction(() => document.querySelector('.preview')?.scrollTop > 500)
+})
+
+test('split groups keep independent modes and positions, resize, restore and merge', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const tree = (name) => page.locator('.root-files .file[title="旅行手记/' + name + '.md"]')
+  const panels = page.locator('.pane')
+  const tab = (name) => page.getByRole('tab', { name: name + '.md', exact: true })
+  await tree('行李清单').click({ button: 'right' })
+  await by('在右侧分屏打开').click()
+  await tab('行李清单').waitFor()
+  assert.equal(await panels.count(), 2)
+  await panels.last().getByRole('button', { name: 'Markdown 源码' }).click()
+  await page.locator('.cm-content').waitFor()
+  await tree('奈良一日游').click()
+  await tab('奈良一日游').click({ button: 'right' })
+  await by('向下分屏').click()
+  await page.locator('.divider.y').waitFor()
+  assert.equal(await panels.count(), 3)
+  const divider = await page.locator('.divider.x').boundingBox()
+  await page.mouse.move(divider.x + 4, divider.y + 70)
+  await page.mouse.down()
+  await page.mouse.move(divider.x - 60, divider.y + 70, { steps: 4 })
+  await page.mouse.up()
+  const sizes = async () => Promise.all([0, 1, 2].map((i) => panels.nth(i).boundingBox()))
+  const [left, right, bottom] = await sizes()
+  assert.ok(left.width < right.width && left.height > right.height)
+  assert.ok(right.y < bottom.y && right.x === bottom.x)
+  await panels.last().locator('.paper h1').click()
+  await page.keyboard.insertText('分屏写作')
+  await panels
+    .first()
+    .locator('.area')
+    .click({ position: { x: 8, y: 8 } })
+  await page.locator('.current-crumb b', { hasText: '京都散步计划' }).waitFor()
+  await panels
+    .first()
+    .locator('.area')
+    .evaluate((el) => (el.scrollTop = 310))
+  await panels
+    .nth(1)
+    .locator('.area')
+    .click({ position: { x: 10, y: 10 } })
+  await page.locator('.current-crumb b', { hasText: '行李清单' }).waitFor()
+  await page.evaluate(() => window.znoteClose())
+  assert.match(await raw('旅行手记/奈良一日游.md'), /分屏写作/)
+  await page.reload()
+  await panels.nth(1).locator('.cm-content').waitFor()
+  await panels
+    .first()
+    .locator('.paper img[src]')
+    .evaluate((el) => el.decode())
+  assert.deepEqual(await sizes(), [left, right, bottom])
+  assert.equal(
+    await panels
+      .first()
+      .locator('.area')
+      .evaluate((el) => el.scrollTop),
+    310,
+  )
+  assert.equal(await panels.nth(1).evaluate((el) => el.classList.contains('focused')), true)
+  await tab('行李清单').click({ button: 'right' })
+  await by('合并全部分屏').click()
+  assert.equal(await panels.count(), 1)
+  assert.equal(await page.getByRole('tab').count(), 3)
+  await page.locator('.cm-content').waitFor()
+})
+
+test('dragging tabs to a pane edge or its center splits and reunites without editing text', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const before = await raw(travel)
+  const tabs = page.getByRole('tab')
+  await tabs.first().click({ button: 'right' })
+  await by('向左分屏').click()
+  await by('关闭空白分屏').waitFor()
+  await page.locator('.root-files .file[title="旅行手记/行李清单.md"]').click()
+  await page.locator('.pane.focused h1').waitFor()
+  assert.equal(await tabs.count(), 2)
+  await tabs.first().dragTo(page.locator('.area').last())
+  await page.waitForFunction(() => document.querySelectorAll('.pane').length === 1)
+  await tabs.last().dragTo(page.locator('.area'), { targetPosition: { x: 120, y: 12 } })
+  await page.locator('.divider.y').waitFor()
+  assert.equal(await page.locator('.pane').count(), 2)
+  await page.keyboard.press(mod + 'w')
+  await page.waitForFunction(() => document.querySelectorAll('.pane').length === 1)
+  assert.equal(await raw(travel), before)
+})
+
+async function editImage(page, img = page.locator('.paper img[src]').first()) {
+  await img.evaluate((el) => el.decode())
+  await img.click({ button: 'right' })
+  await page.locator('.image-menu').getByText('编辑图片').click()
+  const canvas = page.locator('dialog canvas')
+  await canvas.waitFor()
+  return canvas
+}
+
+async function markImage(page, canvas, tool, from = [0.15, 0.25], to = [0.7, 0.7]) {
+  await page.locator('dialog').getByRole('button', { name: tool, exact: true }).click()
+  const box = await canvas.boundingBox()
+  await page.mouse.move(box.x + from[0] * box.width, box.y + from[1] * box.height)
+  await page.mouse.down()
+  await page.mouse.move(box.x + to[0] * box.width, box.y + to[1] * box.height, { steps: 5 })
+  await page.mouse.up()
+}
+
+async function pictureFile(page, name = '京都秋色.jpg') {
+  return page.evaluate(async (name) => {
+    const dir = await (
+      await (await navigator.storage.getDirectory()).getDirectoryHandle('我的笔记')
+    ).getDirectoryHandle('旅行手记')
+    const list = []
+    for await (const key of dir.keys()) list.push(key)
+    const file = await (await dir.getFileHandle(name)).getFile()
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())))
+    return {
+      hash,
+      paths: list.sort(),
+      header: Array.from(new Uint8Array(await file.slice(0, 3).arrayBuffer())),
+    }
+  }, name)
+}
+
+test('picture tools draw into the original JPEG, support undo and redo, and leave Markdown intact', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const before = await pictureFile(page)
+  const text = await raw(travel)
+  const canvas = await editImage(page)
+  const size = () => canvas.evaluate((el) => [el.width, el.height])
+  const original = await size()
+  const sample = () =>
+    canvas.evaluate((el) => {
+      const ctx = el.getContext('2d')
+      return Array.from(
+        ctx.getImageData(Math.floor(el.width * 0.5), Math.floor(el.height * 0.5), 14, 14).data,
+      )
+    })
+  const pixels = await sample()
+  await markImage(page, canvas, '马赛克', [0.2, 0.5], [0.8, 0.5])
+  const covered = await sample()
+  assert.notDeepEqual(covered, pixels)
+  await by('撤销').click()
+  assert.deepEqual(await sample(), pixels)
+  await by('重做').click()
+  assert.deepEqual(await sample(), covered)
+  for (const tool of ['方框', '圆框', '箭头', '画笔']) await markImage(page, canvas, tool)
+  await by('文字').click()
+  await canvas.click()
+  await page.getByLabel('图片文字').fill('中文标记')
+  await by('添加文字').click()
+  assert.notDeepEqual(await sample(), covered)
+  await markImage(page, canvas, '裁剪', [0.1, 0.1], [0.8, 0.7])
+  const cropped = await size()
+  assert.ok(Math.abs(cropped[0] / original[0] - 0.7) < 0.015)
+  assert.ok(Math.abs(cropped[1] / original[1] - 0.6) < 0.015)
+  await by('顺时针旋转').click()
+  assert.deepEqual(await size(), [cropped[1], cropped[0]])
+  await by('撤销').click()
+  assert.deepEqual(await size(), cropped)
+  assert.deepEqual(await pictureFile(page), before)
+  await by('保存到原图').click()
+  await canvas.waitFor({ state: 'detached' })
+  const after = await pictureFile(page)
+  assert.deepEqual(after.paths, before.paths)
+  assert.notDeepEqual(after.hash, before.hash)
+  assert.deepEqual(after.header, [255, 216, 255])
+  await page.waitForFunction((w) => document.querySelector('.paper img')?.naturalWidth === w, cropped[0])
+  assert.equal(await raw(travel), text)
+  await page.reload()
+  await page.waitForFunction((w) => document.querySelector('.paper img')?.naturalWidth === w, cropped[0])
+})
+
+test('picture menu edits a shared PNG in preview, refreshes both panes and handles cancellation and conflicts', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const note = '旅行手记/行李清单.md'
+  const name = '图 1.png'
+  await page.evaluate(async (name) => {
+    const dir = await (
+      await (await navigator.storage.getDirectory()).getDirectoryHandle('我的笔记')
+    ).getDirectoryHandle('旅行手记')
+    const el = document.createElement('canvas')
+    el.width = 360
+    el.height = 240
+    el.getContext('2d').fillRect(0, 0, 200, 120)
+    const file = await dir.getFileHandle(name, { create: true })
+    const writer = await file.createWritable()
+    await writer.write(await new Promise((resolve) => el.toBlob(resolve)))
+    await writer.close()
+  }, name)
+  const before = await pictureFile(page, name)
+  const markdown = '# 笔记\n\n![图](图%201.png)'
+  const html = '# 另一篇\n\n<img src="图%201.png" width="220" alt="原图">'
+  await raw(travel, markdown)
+  await raw(note, html)
+  await page.reload()
+  await page.locator('.root-files .file[title="' + note + '"]').click({ button: 'right' })
+  await by('在下方分屏打开').click()
+  await page.locator('.pane').nth(1).getByRole('button', { name: '阅读预览' }).click()
+  const preview = page.locator('.preview img')
+  await preview.click({ button: 'right' })
+  await by('查看大图').click()
+  await page.locator('dialog img').click()
+  await page.keyboard.press('Escape')
+  const canvas = await editImage(page, preview)
+  await by('顺时针旋转').click()
+  await by('取消').click()
+  assert.deepEqual(await pictureFile(page, name), before)
+  await editImage(page, preview)
+  await by('顺时针旋转').click()
+  await by('保存到原图').click()
+  await canvas.waitFor({ state: 'detached' })
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('.paper img[src]')].filter((img) => img.naturalWidth === 240).length ===
+      2,
+  )
+  const after = await pictureFile(page, name)
+  assert.deepEqual(after.paths, before.paths)
+  assert.deepEqual(after.header, [137, 80, 78])
+  assert.notDeepEqual(after.hash, before.hash)
+  assert.equal(await raw(note), html)
+  assert.equal(await raw(travel), markdown)
+  await editImage(page, preview)
+  await by('顺时针旋转').click()
+  await raw('旅行手记/' + name, 'external')
+  await by('保存到原图').click()
+  await page.locator('dialog [role=alert]').filter({ hasText: '其他程序修改' }).waitFor()
+  assert.equal(await raw('旅行手记/' + name), 'external')
+  assert.equal(await page.evaluate(() => window.znoteClose()), false)
+  await by('取消').click()
+})
+
+test('split keyboard switching moves the caret and each pane owns its undo and search', async (t) => {
+  const { page, by, raw } = await setup(t)
+  const second = '旅行手记/行李清单.md'
+  const tree = page.locator('.root-files .file[title="' + second + '"]')
+  await tree.click({ button: 'right' })
+  await by('在右侧分屏打开').click()
+  const left = page.locator('.pane').first(),
+    right = page.locator('.pane').nth(1)
+  await right.locator('h1').click()
+  await page.keyboard.insertText('右侧')
+  await page.keyboard.press('Control+Shift+Tab')
+  await left.locator('.ProseMirror:focus').waitFor()
+  await page.keyboard.insertText('左侧')
+  await page.keyboard.press('Control+Tab')
+  await right.locator('.ProseMirror:focus').waitFor()
+  await page.keyboard.press(mod + 'z')
+  await page.keyboard.press(mod + 'f')
+  await right.locator('.find input').first().fill('清单')
+  await right.locator('.find small').filter({ hasText: '1 / 1' }).waitFor()
+  await left.locator('h1').click()
+  assert.equal(await page.locator('.find').count(), 0)
+  await page.evaluate(() => window.znoteClose())
+  assert.match(await raw(travel), /左侧/)
+  assert.doesNotMatch(await raw(second), /左侧|右侧/)
+})
+
+test('picture tab has the custom context menu and refreshes its source after saving', async (t) => {
+  const { page, by } = await setup(t)
+  await page.locator('.root-files .file[title="旅行手记/京都秋色.jpg"]').click()
+  const photo = page.locator('.photo img')
+  await photo.evaluate((el) => el.decode())
+  const w = await photo.evaluate((el) => el.naturalWidth)
+  await photo.click({ button: 'right' })
+  await by('复制图片').waitFor()
+  await by('复制路径').waitFor()
+  await page.keyboard.press('Escape')
+  const canvas = await editImage(page, photo)
+  await by('顺时针旋转').click()
+  await by('保存到原图').click()
+  await canvas.waitFor({ state: 'detached' })
+  await page.waitForFunction((w) => document.querySelector('.photo img')?.naturalHeight === w, w)
+  await page.getByRole('tab', { name: '京都散步计划.md' }).click()
+  await page.waitForFunction((w) => document.querySelector('.paper img[src]')?.naturalHeight === w, w)
+})
+
+test('a new note finishes saving and receives a title after switching panes', async (t) => {
+  const { page, by, raw } = await setup(t)
+  await page.getByRole('tab').click({ button: 'right' })
+  await by('向右分屏').click()
+  await by('关闭空白分屏').waitFor()
+  await page.keyboard.press(mod + 't')
+  await page.locator('.pane.focused .ProseMirror:focus').waitFor()
+  await page.keyboard.insertText('跨栏写作')
+  await page.locator('.pane').first().locator('h1').click()
+  await page.getByRole('tab', { name: '跨栏写作.md' }).waitFor()
+  assert.match(await raw('跨栏写作.md'), /跨栏写作/)
+  assert.equal(await page.locator('.current-crumb b').textContent(), '京都散步计划.md')
+})
+
+test('a failed write in a background pane keeps its tab open and blocks closing the window', async (t) => {
+  const { page } = await desktop(t)
+  await page.locator('.tab').click({ button: 'right' })
+  await page.getByText('向上分屏', { exact: true }).click()
+  await page.locator('.pane.focused .blank').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('znote:open', { detail: ['/tmp/对照.md'] })))
+  await page.getByRole('tab', { name: '对照.md' }).waitFor()
+  await page.evaluate(() => (window.failSave = true))
+  await page.locator('.pane').last().locator('h1').click()
+  await page.keyboard.insertText('暂未写入')
+  await page.locator('.pane').first().locator('h1').click()
+  assert.equal(await page.evaluate(() => window.znoteClose()), false)
+  await page.locator('.pane.focused .problem').waitFor()
+  await page.keyboard.press(mod + 'w')
+  await page.locator('.pane.focused .problem').waitFor()
+  assert.equal(await page.getByRole('tab').count(), 2)
+  assert.match(await page.locator('.pane.focused h1').textContent(), /暂未写入/)
 })

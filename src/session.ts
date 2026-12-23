@@ -2,11 +2,17 @@ import { LocalDoc } from './document'
 import { base, type FileData, type Folder } from './files'
 import { movedPath } from './links'
 import { requiresPreview } from './markdown'
+import { WorkspaceLayout } from './layout'
 import { setWorkspaceState, workspaceState, type ReadingPosition } from './preferences'
 
 export class Session {
-  tabs: LocalDoc[] = []
-  active?: LocalDoc
+  layout = new WorkspaceLayout()
+  get tabs() {
+    return this.layout.tabs
+  }
+  get active() {
+    return this.layout.current.selected
+  }
   unnamed = new Set<string>()
   positions = new Map<string, ReadingPosition>()
   history: string[] = []
@@ -47,18 +53,20 @@ export class Session {
   async restore(fallback: string, opened: string[]) {
     const state = workspaceState(this.root)
     const last = state.last ?? fallback
+    const tabs = this.layout.current.tabs
     for (const path of new Set([...(state.tabs ?? (last ? [last] : [])), ...opened])) {
       if (!path || this.get(path)) continue
       try {
-        this.tabs.push(this.make(path, await this.root.read(path)))
+        tabs.push(this.make(path, await this.root.read(path)))
       } catch {
         /* Missing or offline files do not prevent restoring the other tabs. */
       }
     }
-    this.active = this.get(opened.at(-1) ?? last) ?? this.tabs.at(-1)
-    if (this.active) {
-      this.active.focus = !!this.active.position
-      this.visit(this.active)
+    this.layout.restore(tabs, state.layout)
+    const active = this.get(opened.at(-1) ?? last) ?? this.active
+    if (active) {
+      active.focus = !!active.position
+      this.visit(active)
     } else this.change()
   }
   get(path: string | undefined) {
@@ -68,14 +76,16 @@ export class Session {
     return this.tabs.find((d) => key(d.path) === target)
   }
   capture() {
-    const doc = this.active
-    doc?.capture?.()
-    if (doc?.position) this.positions.set(doc.path, doc.position)
+    for (const doc of this.layout.visible) {
+      doc.capture?.()
+      if (doc.position) this.positions.set(doc.path, doc.position)
+    }
   }
   remember = () => {
     this.capture()
     const state = {
       tabs: this.tabs.map((d) => d.path),
+      layout: this.layout.serialize(),
       last: this.active?.path ?? '',
       positions: Object.fromEntries(this.positions),
       unnamed: [...this.unnamed],
@@ -91,7 +101,7 @@ export class Session {
   visit(next: LocalDoc, index?: number) {
     this.capture()
     if (next !== this.active) next.focus = !!next.position
-    this.active = next
+    this.layout.select(next)
     if (index != null) this.index = index
     else if (this.history[this.index] !== next.path) {
       this.history = [...this.history.slice(0, this.index + 1), next.path].slice(-80)
@@ -100,20 +110,25 @@ export class Session {
     this.remember()
     this.change()
   }
+  rearrange(update: () => void) {
+    this.capture()
+    update()
+    if (this.active) this.visit(this.active)
+    else {
+      this.remember()
+      this.change()
+    }
+  }
   private remove(doc: LocalDoc) {
     // The pane unmounts in the following React commit.
     window.setTimeout(() => doc.dispose(), 0)
   }
   close(doc: LocalDoc) {
     this.capture()
-    const i = this.tabs.indexOf(doc)
-    this.tabs = this.tabs.filter((d) => d !== doc)
+    const current = this.active === doc
+    this.layout.remove(doc)
     this.remove(doc)
-    if (this.active === doc) {
-      this.active = undefined
-      const next = this.tabs[i] ?? this.tabs.at(-1)
-      if (next) this.visit(next)
-    }
+    if (current && this.active) this.visit(this.active)
     this.remember()
     this.change()
   }
@@ -124,7 +139,7 @@ export class Session {
     let tab = this.get(path)
     if (!tab) {
       tab = this.make(path, await this.root.read(path))
-      this.tabs = [...this.tabs, tab]
+      this.layout.current.tabs = [...this.layout.current.tabs, tab]
     } else if (discard || tab !== this.active) {
       tab = await this.reload(tab, discard)
     }
@@ -148,7 +163,11 @@ export class Session {
     }
     if (!this.tabs.includes(tab)) return this.get(path) ?? tab
     if (tab.path !== path || tab.saving || tab.composing || version !== tab.savedVersion) return tab
-    if (!discard && data.kind === 'text' && data.version === version) {
+    if (
+      !discard &&
+      ((data.kind === 'text' && data.version === version) ||
+        (data.kind === 'image' && tab.data.kind === 'image' && data.version === tab.data.version))
+    ) {
       if (tab.missing) {
         tab.missing = false
         tab.error = ''
@@ -163,11 +182,10 @@ export class Session {
     }
     this.capture()
     const next = this.make(path, data)
-    this.tabs = this.tabs.map((d) => (d === tab ? next : d))
-    if (this.active === tab) {
-      next.focus = !!document.activeElement?.closest('.area')
-      this.active = next
-    }
+    const owner = this.layout.owner(tab)!
+    if (this.active === tab) next.focus = !!document.activeElement?.closest('.area')
+    owner.tabs = owner.tabs.map((d) => (d === tab ? next : d))
+    if (owner.selected === tab) owner.selected = next
     this.remove(tab)
     this.change()
     return next
@@ -180,10 +198,14 @@ export class Session {
     this.index = this.history.slice(0, this.index + 1).filter(rewrite).length - 1
     this.history = this.history.map(rewrite).filter(Boolean)
     const removed = this.tabs.filter((d) => !rewrite(d.path))
-    this.tabs = this.tabs.filter((d) => rewrite(d.path))
-    for (const d of removed) this.remove(d)
-    if (this.active && removed.includes(this.active)) {
-      this.active = this.get(this.history[this.index]) ?? this.tabs.at(-1)
+    const previous = this.active
+    for (const d of removed) {
+      this.layout.remove(d)
+      this.remove(d)
+    }
+    if (previous && removed.includes(previous)) {
+      const next = this.get(this.history[this.index])
+      if (next) this.layout.select(next)
       if (this.active && this.history[this.index] !== this.active.path) this.visit(this.active)
     }
     for (const tab of this.tabs) tab.path = rewrite(tab.path)

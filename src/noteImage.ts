@@ -1,6 +1,6 @@
 import Image from '@tiptap/extension-image'
 import type { LocalDoc } from './document'
-import { resolveImage } from './files'
+import { localPath, relativePath, resolveImage, type FileData, type Folder } from './files'
 import { resizableImage } from './imageResize'
 
 // Only standalone images with attributes we can round-trip belong in the rich editor.
@@ -34,15 +34,46 @@ function attribute(value: string) {
     .replaceAll('\n', '&#10;')
 }
 
+type Picture = Extract<FileData, { kind: 'image' }>
+const linked = new WeakMap<HTMLImageElement, { src: string; data: Picture; doc: LocalDoc }>()
+
+export type ImageTarget = { path: string; note: string; folder: Folder; data: Picture }
+
+export function imageTarget(el: HTMLImageElement, doc: LocalDoc): ImageTarget | undefined {
+  const { folder, path: note, data } = doc
+  if (data.kind === 'image') return { folder, note, path: note, data }
+  const link = linked.get(el)
+  const path = link && relativePath(note, link.src)
+  if (link && path && link.doc === doc) return { folder, note, path, data: link.data }
+}
+
+export function refreshImages(target: ImageTarget, data: Picture) {
+  const { folder } = target
+  const key = (path: string) => {
+    const p = localPath(folder, path)
+    return folder.insensitive ? p.normalize().toLowerCase() : p
+  }
+  for (const el of document.querySelectorAll<HTMLImageElement>('.area img')) {
+    const link = linked.get(el)
+    if (!link || link.doc.folder !== folder) continue
+    const path = relativePath(link.doc.path, link.src)
+    if (path && key(path) === key(target.path)) {
+      link.data = data
+      el.src = data.content
+    }
+  }
+}
+
 export function fillImage(el: HTMLImageElement, src: string, doc: LocalDoc) {
   el.alt ||= src
   el.removeAttribute('src')
   el.classList.add('missing')
   el.title ||= src
   return resolveImage(doc.folder, doc.path, src)
-    .then((uri) => {
-      if (uri) {
-        el.src = uri
+    .then((data) => {
+      if (data) {
+        linked.set(el, { src, data, doc })
+        el.src = data.content
         el.classList.remove('missing')
         return el.decode()
       }

@@ -44,6 +44,7 @@ struct WorkspaceState: Codable {
     var sort: String?
     var attachments: AttachmentLocation?
     var tabs: [String]?
+    var layout: String?
     var unnamed: [String]?
     var positions: [String: ReadingPosition]?
 }
@@ -136,6 +137,7 @@ struct AppData {
         if let sort = patch.sort { value.sort = sort }
         if let attachments = patch.attachments { value.attachments = attachments }
         if let tabs = patch.tabs { value.tabs = tabs }
+        if let layout = patch.layout { value.layout = layout }
         if let unnamed = patch.unnamed { value.unnamed = unnamed }
         if let positions = patch.positions { value.positions = positions }
         try save(value, to: stateFile(patch.path))

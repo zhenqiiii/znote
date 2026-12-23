@@ -168,9 +168,10 @@ import WebKit
         do {
             switch action {
             case "noteViewport":
-                let rect = req["rect"] as? [Double] ?? []
-                web.noteViewport = rect.count == 4
-                    ? CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) : .zero
+                let rects = req["rects"] as? [[Double]] ?? []
+                web.noteViewports = rects.filter { $0.count == 4 }.map {
+                    CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3])
+                }
                 reply(true, nil)
             case "preferences":
                 let prefs = try data.prepare()
@@ -273,9 +274,48 @@ import WebKit
                 guard let opened = folder, req["token"] as? String == token else {
                     throw NoteError("已切换文件夹，请重新打开文件。")
                 }
+                if action == "copyImage" {
+                    guard let encoded = req["image"] as? String, let bytes = Data(base64Encoded: encoded),
+                          let picture = NSImage(data: bytes) else { throw NoteError("无法读取图片。") }
+                    NSPasteboard.general.clearContents()
+                    guard NSPasteboard.general.writeObjects([picture]) else { throw NoteError("无法复制图片。") }
+                    reply(true, nil)
+                    return
+                }
                 if let path = req["path"] as? String, path.hasPrefix("/") {
                     let allowed = notes
-                    if action == "reveal" {
+                    if ["writeImage", "copyPath", "reveal"].contains(action), let name = req["name"] as? String {
+                        _ = try notes.resolve(path)
+                        let image = URL(fileURLWithPath: name)
+                        guard name.hasPrefix("/"), !name.hasPrefix("//"),
+                              Folder.images[image.pathExtension.lowercased()] != nil else {
+                            throw NoteError("图片路径无效。")
+                        }
+                        let directory = try Folder(image.deletingLastPathComponent())
+                        let target = try directory.resolve(image.lastPathComponent)
+                        if action == "reveal" {
+                            NSWorkspace.shared.activateFileViewerSelecting([target])
+                            reply(true, nil)
+                        } else if action == "copyPath" {
+                            NSPasteboard.general.clearContents()
+                            reply(NSPasteboard.general.setString(target.path, forType: .string), nil)
+                        } else {
+                            // Opening a standalone note only grants write access to the note itself.
+                            let alert = NSAlert()
+                            alert.messageText = "允许修改笔记空间外的原图吗？"
+                            alert.informativeText = target.path
+                            alert.addButton(withTitle: "保存原图")
+                            alert.addButton(withTitle: "取消")
+                            guard alert.runModal() == .alertFirstButtonReturn else { throw NoteError("已取消保存。") }
+                            let edit = req.merging(["path": image.lastPathComponent]) { _, new in new }
+                            disk.async {
+                                do {
+                                    let result = try directory.perform(edit)
+                                    DispatchQueue.main.async { reply(result, nil) }
+                                } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+                            }
+                        }
+                    } else if action == "reveal" {
                         NSWorkspace.shared.activateFileViewerSelecting([try notes.resolve(path)])
                         reply(true, nil)
                     } else {

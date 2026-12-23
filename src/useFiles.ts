@@ -23,15 +23,15 @@ export function useFiles(
     const queue: string[] = []
     const check = async () => {
       if (stopped) return
-      if (lock.current || reading || workspace.active?.composing || workspace.active?.saving) {
+      const visible = workspace.layout.visible
+      if (lock.current || reading || visible.some((doc) => doc.composing || doc.saving)) {
         changed()
         return
       }
       reading = true
-      const tab = workspace.active
       try {
         refresh()
-        if (tab?.data.kind === 'text') await workspace.reload(tab)
+        for (const tab of visible) if (tab.data.kind === 'text') await workspace.reload(tab)
       } finally {
         reading = false
       }
@@ -41,7 +41,12 @@ export function useFiles(
       timer = window.setTimeout(check, 280)
     }
     const poll = window.setInterval(() => {
-      if (!native || workspace.root.watching === false || external(workspace.active?.path ?? '')) changed()
+      if (
+        !native ||
+        workspace.root.watching === false ||
+        workspace.layout.visible.some((doc) => external(doc.path))
+      )
+        changed()
     }, 1800)
     const drain = async () => {
       if (!queue.length || stopped) return

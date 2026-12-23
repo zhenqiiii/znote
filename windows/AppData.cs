@@ -27,7 +27,7 @@ internal sealed record AttachmentLocation(string Anchor, string Path);
 internal sealed record ReadingPosition(string Mode, double Scroll, int Cursor, int Block);
 internal sealed record WorkspaceState(string Path, string[]? Stars = null, string? Last = null, string? Sort = null,
     AttachmentLocation? Attachments = null, string[]? Tabs = null, string[]? Unnamed = null,
-    Dictionary<string, ReadingPosition>? Positions = null);
+    Dictionary<string, ReadingPosition>? Positions = null, string? Layout = null);
 
 internal sealed class AppData(string directory)
 {
@@ -132,6 +132,7 @@ internal sealed class AppData(string directory)
             Sort = patch.Sort ?? current.Sort,
             Attachments = patch.Attachments ?? current.Attachments,
             Tabs = patch.Tabs ?? current.Tabs,
+            Layout = patch.Layout ?? current.Layout,
             Unnamed = patch.Unnamed ?? current.Unnamed,
             Positions = patch.Positions ?? current.Positions
         });

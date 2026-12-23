@@ -10,17 +10,23 @@ export type View = { area: HTMLElement; rich?: Editor; source?: EditorView; mode
 
 // Keep the native wheel handler confined to the note, including after a
 // sidebar resize or zoom. Scrolling itself sends no geometry updates.
-function reportViewport(area: HTMLElement) {
-  const host = macHost
-  if (!host) return
-  const observer = new ResizeObserver(() => {
-    const { x, y, width, height } = area.getBoundingClientRect()
-    void host.postMessage({ action: 'noteViewport', rect: [x, y, width, height] })
+const viewports = new Set<HTMLElement>()
+function sendViewports() {
+  const rects = Array.from(viewports, (el) => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height]
   })
+  void macHost?.postMessage({ action: 'noteViewport', rect: rects[0] ?? [], rects })
+}
+const observer = macHost && new ResizeObserver(sendViewports)
+function reportViewport(area: HTMLElement) {
+  if (!observer) return
+  viewports.add(area)
   observer.observe(area)
   return () => {
-    observer.disconnect()
-    void host.postMessage({ action: 'noteViewport' })
+    observer.unobserve(area)
+    viewports.delete(area)
+    sendViewports()
   }
 }
 
@@ -37,7 +43,7 @@ function offsets(text: string) {
   return result
 }
 
-export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
+export function trackPosition(doc: LocalDoc, view: View, remember: () => void, active: boolean) {
   const { area, rich, source, mode } = view
   const box = source?.scrollDOM ?? area
   const paper = rich?.view.dom ?? area
@@ -119,7 +125,7 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
     for (const img of images) img.addEventListener('load', scroll, { once: true, signal })
   }
   if (previous) restore()
-  if (doc.focus || !doc.text) {
+  if (active && (doc.focus || !doc.text)) {
     rich?.view.focus()
     source?.focus()
     doc.focus = false
@@ -130,7 +136,10 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
   } else stopRestore()
   const scrollEvent = 'onscrollend' in box ? 'scrollend' : 'scroll'
   box.addEventListener(scrollEvent, changed, { passive: true })
-  document.addEventListener('selectionchange', changed)
+  const selected = () => {
+    if (area.contains(document.activeElement)) changed()
+  }
+  document.addEventListener('selectionchange', selected)
   const end =
     previous &&
     window.setTimeout(() => {
@@ -147,7 +156,7 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void) {
     cancelAnimationFrame(frame)
     stopRestore()
     box.removeEventListener(scrollEvent, changed)
-    document.removeEventListener('selectionchange', changed)
+    document.removeEventListener('selectionchange', selected)
     doc.capture = undefined
   }
 }

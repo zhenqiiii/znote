@@ -4,7 +4,7 @@ export type Entry = { path: string; dir: boolean; link?: boolean; modified?: num
 export type FileAction = 'trash' | 'move' | 'duplicate' | 'copyPath'
 export type FileData =
   | { kind: 'text'; content: string; version: string; size: number }
-  | { kind: 'image'; content: string; size: number }
+  | { kind: 'image'; content: string; size: number; version: string }
   | { kind: 'other'; size: number }
 export type Folder = {
   name: string
@@ -21,6 +21,7 @@ export type Folder = {
   list(path: string, hidden: boolean, withDates?: boolean): Promise<Entry[]>
   read(path: string): Promise<FileData>
   write(path: string, text: string, version: string): Promise<string>
+  writeImage(path: string, blob: Blob, version: string, note: string): Promise<string>
   create(path: string, data: { dir?: boolean; text?: string; image?: string }): Promise<void>
   rename?(path: string, name: string, version?: string): Promise<void>
   manage?(action: FileAction, item: Entry, destination?: string, version?: string): Promise<void>
@@ -124,6 +125,10 @@ export function relativePath(note: string, href: string) {
 export async function resolveImage(folder: Folder, note: string, src: string) {
   const path = relativePath(note, src)
   if (!path || !isImage(path)) return
+  return readImage(folder, note, path)
+}
+
+export async function readImage(folder: Folder, note: string, path: string) {
   const data =
     external(note) && host
       ? ((await host.postMessage({
@@ -133,7 +138,7 @@ export async function resolveImage(folder: Folder, note: string, src: string) {
           name: path,
         })) as FileData)
       : await folder.read(path)
-  if (data.kind === 'image') return data.content
+  if (data.kind === 'image') return data
 }
 
 export function asDataURL(blob: Blob) {
@@ -155,6 +160,12 @@ function nativeFolder(root: NativeFolder): Folder {
     list: (path, hidden) => send('list', path, { hidden }),
     read: (path) => send('read', path),
     write: (path, text, version) => send('write', path, { text, version }),
+    async writeImage(path, blob, version, note) {
+      const image = (await asDataURL(blob)).split(',')[1]
+      return external(note)
+        ? send('writeImage', note, { name: path, image, version })
+        : send('writeImage', path, { image, version })
+    },
     create: (path, data) => send('create', path, data),
     rename: (path, name, version) => send('rename', path, { name, ...(version && { version }) }),
     manage: (action, item, destination, version) =>
@@ -244,7 +255,7 @@ function browserFolder(root: Directory, sample: boolean): Folder {
       const file = await (await handle(path)).getFile()
       const { size } = file
       if (isImage(path) && size <= 24 * 1024 * 1024)
-        return { kind: 'image', content: await asDataURL(file), size }
+        return { kind: 'image', content: await asDataURL(file), size, version: await version(file) }
       if (size <= 4 * 1024 * 1024) {
         const buffer = await file.arrayBuffer()
         let text: string | undefined
@@ -264,6 +275,13 @@ function browserFolder(root: Directory, sample: boolean): Folder {
         throw new Error('文件已被其他程序修改，已暂停保存。')
       const blob = new Blob([text])
       if (blob.size > 4 * 1024 * 1024) throw new Error('文件超过 4 MB，请缩短内容后保存。')
+      await writeBlob(file, blob)
+      return version(blob)
+    },
+    async writeImage(path, blob, prev) {
+      const file = await handle(path)
+      if (!isImage(path) || (await version(await file.getFile())) !== prev)
+        throw new Error('图片已被其他程序修改，已暂停保存。')
       await writeBlob(file, blob)
       return version(blob)
     },

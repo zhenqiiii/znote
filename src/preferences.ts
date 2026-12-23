@@ -16,6 +16,7 @@ type Preferences = {
 export type ReadingPosition = { mode: Mode; scroll: number; cursor: number; block: number }
 export type WorkspaceState = {
   tabs?: string[]
+  layout?: string
   unnamed?: string[]
   positions?: Record<string, ReadingPosition>
   stars?: string[]
@@ -64,6 +65,8 @@ function localState(path: string): WorkspaceState {
   const sort = readLocal('sort:' + path)
   const attachments = readLocal('attachments:' + path) as AttachmentLocation | undefined
   const state: WorkspaceState = {}
+  const layout = readLocal('layout:' + path)
+  if (typeof layout === 'string') state.layout = layout
   for (const key of ['tabs', 'unnamed'] as const) {
     const items = readLocal(key + ':' + path)
     if (Array.isArray(items)) state[key] = items.filter((item) => typeof item === 'string')
