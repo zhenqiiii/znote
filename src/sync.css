@@ -1,0 +1,144 @@
+dialog:has(.sync-form) {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+}
+dialog:has(.sync-diff) {
+  width: min(690px, calc(100vw - 24px));
+}
+.sync-form fieldset {
+  padding: 0;
+  margin: 15px 0 0;
+  min-width: 0;
+  border: none;
+  font-size: 13px;
+}
+.sync-form input[readonly] {
+  color: var(--muted);
+}
+.sync-form select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background-color: var(--field);
+  color: var(--ink);
+}
+.sync-row,
+.sync-file .sync-diff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 12px 0;
+}
+.sync-location,
+.sync-file > div,
+.sync-log {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sync-location {
+  color: var(--accent);
+}
+.sync-file > div > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.sync-log,
+.sync-file {
+  font-size: 13px;
+  padding: 10px 12px;
+}
+.sync-log {
+  justify-content: space-between;
+}
+.sync-form small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sync-list {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 44vh;
+}
+.sync-file + .sync-file,
+.sync-log + .sync-log {
+  border-top: 1px solid var(--edge);
+}
+.sync-diff pre {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--soft);
+  color: var(--ink);
+  padding: 8px;
+  max-height: 145px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.sync-menu {
+  max-width: min(300px, 96vw);
+}
+.sync-menu p {
+  white-space: normal;
+  max-width: 260px;
+  padding: 4px 10px;
+  line-height: 1.5;
+}
+.sync-menu > small {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sync-button .tool.red {
+  color: var(--red);
+}
+.sync-button .tool.amber {
+  color: var(--amber);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sync-spin svg {
+    animation: checking 1.5s linear infinite;
+  }
+}
+@media (max-width: 480px) {
+  .sync-file .sync-diff {
+    grid-template-columns: 1fr;
+  }
+  .sync-form footer button {
+    padding: 7px;
+  }
+}
+@media (max-height: 575px) {
+  dialog:has(.sync-form) section {
+    padding: 12px 18px;
+  }
+  .sync-form fieldset,
+  .sync-form footer {
+    margin-top: 8px;
+  }
+  .sync-form p,
+  .sync-form .sync-row {
+    margin: 6px 0;
+  }
+  .sync-form input,
+  .sync-form select {
+    padding: 6px 8px;
+    margin: 3px 0 0;
+  }
+  .sync-file {
+    padding-block: 6px;
+  }
+  .sync-file .sync-diff {
+    margin: 5px 0;
+  }
+  .sync-list {
+    max-height: 49vh;
+  }
+}

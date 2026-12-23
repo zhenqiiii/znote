@@ -1662,6 +1662,10 @@ dialog select {
     max-height: calc(4 * var(--workspace-height));
   }
 }
+.folder-picker:has(.clone-space) .workspaces {
+  flex: none;
+  max-height: clamp(50px, round(down, 100vh - 336px, var(--workspace-height)), 250px);
+}
 .workspace {
   height: var(--workspace-height);
   display: flex;

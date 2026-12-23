@@ -1,5 +1,5 @@
 import { native, macHost, revealLabel, shortcut, trashName } from './platform'
-import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
@@ -69,6 +69,9 @@ import {
 } from './preferences'
 import './style.css'
 import './motion.css'
+import './sync.css'
+import { WorkspaceSync } from './workspaceSync'
+import { SyncDialog, SyncIndicator } from './Sync'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
 
@@ -122,6 +125,15 @@ function App() {
     timer.current = window.setTimeout(() => message(''), 4000)
   }
   const images = useImageMenu(session, notify, refreshTree)
+  const cloneInto = useRef<Session | undefined>(undefined)
+  const sync = useMemo(
+    () =>
+      session && native && !session.root.sample
+        ? new WorkspaceSync(session, lock, redraw, refreshTree, notify)
+        : undefined,
+    [session],
+  )
+  useEffect(() => sync?.start(cloneInto.current === session), [sync, session])
   const begin = () => {
     if (lock.current) return false
     setBusy(true)
@@ -186,7 +198,7 @@ function App() {
     }
   }
 
-  async function activate(action: 'pick' | 'sample' | 'start' | 'workspace', savedPath = '') {
+  async function activate(action: 'pick' | 'sample' | 'start' | 'workspace' | 'clone', savedPath = '') {
     if (!begin()) return
     const area = document.querySelector<HTMLElement>('.desk')
     if (area) area.inert = true
@@ -194,9 +206,15 @@ function App() {
       if (!(await prepare(true))) return
       session?.remember()
       await flushPreferences()
-      const root = action === 'workspace' ? await folder?.reopen?.(savedPath) : await openFolder(action)
+      await sync?.leave()
+      const root =
+        action === 'workspace'
+          ? await folder?.reopen?.(savedPath)
+          : await openFolder(action === 'clone' ? 'pick' : action)
       if (!root) return
       const next = new Session(root, redraw, (file) => markSaved({ dir: parent(file) }))
+      cloneInto.current = action === 'clone' ? next : undefined
+      if (action === 'clone' && root.sample) notify('请选择一个空的本地文件夹。')
       const opened = (root.opened ?? []).map((p) => localPath(root, p))
       const state = workspaceState(root)
       session?.dispose()
@@ -544,6 +562,7 @@ function App() {
         }
         session?.remember()
         await flushPreferences()
+        await sync?.leave()
         return true
       } finally {
         end()
@@ -618,6 +637,8 @@ function App() {
           open={navigate}
           split={(p, side) => navigate(p, undefined, false, undefined, side)}
           pick={(sample) => activate(sample ? 'sample' : 'pick')}
+          sync={sync ? () => sync.open() : undefined}
+          clone={native ? () => void activate('clone') : undefined}
           reopen={(path) => activate('workspace', path)}
           forget={forget}
           openSettings={() => openSettings('files')}
@@ -692,6 +713,7 @@ function App() {
               </span>
             )}
           </div>
+          {sync?.enabled && !doc && <SyncIndicator sync={sync} />}
           {doc && (
             <>
               {doc.data.kind === 'text' && (
@@ -821,6 +843,11 @@ function App() {
                   outline={current && outline}
                   closeOutline={closeOutline}
                   zoom={zoom}
+                  sync={
+                    current && sync?.enabled && !external(tab.path) ? (
+                      <SyncIndicator sync={sync} />
+                    ) : undefined
+                  }
                   attachments={attachments}
                 />
               ) : (
@@ -858,6 +885,7 @@ function App() {
         )}
       </main>
       {images.ui}
+      {sync && <SyncDialog sync={sync} name={rootName} />}
       {settings && folder && (
         <SettingsPage
           appearance={appearance.section}

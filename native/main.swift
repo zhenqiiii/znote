@@ -48,6 +48,12 @@ import WebKit
                         allowingReadAccessTo: resources.appendingPathComponent("web"))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(resumeSync),
+            name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc private func resumeSync() {
+        web.evaluateJavaScript("window.dispatchEvent(new Event('znote:wake'))")
     }
 
     func application(_ application: NSApplication, open urls: [URL]) { open(urls) }
@@ -206,6 +212,25 @@ import WebKit
                 }
                 try data.saveState(patch)
                 reply(true, nil)
+            case "sync":
+                guard let opened = folder, req["token"] as? String == token,
+                      let sync = req["sync"] as? Payload, let operation = sync["op"] as? String,
+                      opened.root.path != data.sample.resolvingSymlinksInPath().standardizedFileURL.path else {
+                    throw NoteError("请先打开需要同步的笔记空间。")
+                }
+                let settings = data.directory
+                if operation == "status" && !FileManager.default.fileExists(atPath: settings.appendingPathComponent("sync").path) {
+                    reply(Payload(), nil)
+                    return
+                }
+                let request = try JSONSerialization.data(withJSONObject: sync)
+                let queue = operation == "apply" ? disk : DispatchQueue.global(qos: .utility)
+                queue.async {
+                    do {
+                        let result = try WorkspaceSync.run(request, root: opened.root, settings: settings)
+                        DispatchQueue.main.async { reply(result, nil) }
+                    } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+                }
             case "updateInfo":
                 reply(["version": updates.current, "automatic": updates.enabled], nil)
             case "setUpdates":

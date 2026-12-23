@@ -27,6 +27,7 @@ type Props = {
   outline: boolean
   closeOutline: () => void
   zoom: Zoom
+  sync?: React.ReactNode
   find?: FindRequest
   closeFind: () => void
   remember: () => void
@@ -106,6 +107,7 @@ export function Pane({
   outline,
   closeOutline,
   zoom,
+  sync,
   attachments,
   find,
   closeFind,
@@ -343,7 +345,7 @@ export function Pane({
             <ModeButtons mode={mode} change={changeMode} limited={limited} />
           </div>
         )}
-        {data.kind !== 'other' && <ZoomControls {...zoom} />}
+        {data.kind !== 'other' ? <ZoomControls {...zoom} sync={sync} /> : sync}
       </footer>
     </>
   )

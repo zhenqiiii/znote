@@ -1267,6 +1267,34 @@ async function desktop(t, automatic = false) {
       if (action === 'downloadUpdate' && window.hold) return new Promise((r) => (window.releaseDownload = r))
       if (action === 'setUpdates' || action === 'downloadUpdate' || action === 'installUpdate') return true
       if (action !== 'start' && req.token !== String(token)) throw Error('已切换文件夹')
+      if (action === 'sync') {
+        const q = req.sync
+        const status = (window.syncState ??= {})
+        if (q.op === 'suggest') return {}
+        if (q.op === 'preview' || q.op === 'plan') {
+          if (window.offline) return { error: '网络不可用' }
+          if (q.op === 'preview') window.draft = q.config
+          if (window.holdPlan) await new Promise((r) => (window.resumePlan = r))
+          return {
+            ...status,
+            plan: { id: 'expected', changes: window.syncFiles ?? [{ path: '笔记.md', kind: 'upload' }] },
+          }
+        }
+        if (q.op === 'apply') {
+          if (q.ticket !== 'expected') throw Error('未确认')
+          status.config ??= window.draft
+          status.head = 'local'
+        }
+        if (q.op === 'settings') status.config = q.config
+        if (q.op === 'disconnect') return (window.syncState = {})
+        if (q.op === 'checkpoint') status.head = 'next'
+        if (q.op === 'push') {
+          status.remote = status.head
+          status.last = Date.now()
+          status.log = [{ at: status.last, text: '同步完成' }]
+        }
+        return { ...status }
+      }
       if (action === 'saveWorkspace') {
         if (window.holdWrites) await new Promise((r) => (window.resumeWrite = r))
         if (req.state.path !== id) throw Error('保存到了错误的空间')
@@ -2925,4 +2953,190 @@ test('divider bursts reuse dimensions, preserve the grab offset and commit the r
   await page.waitForFunction(() => document.querySelector('.divider.x').ariaValueNow === '50')
   await handle.press('ArrowLeft')
   await page.waitForFunction(() => document.querySelector('.divider.x').ariaValueNow === '45')
+})
+
+async function syncUI(t) {
+  const { page, menu } = await desktop(t)
+  const by = (name) => page.getByRole('button', { name, exact: true })
+  const calls = () =>
+    page.evaluate(() => window.calls.filter((c) => c.action === 'sync').map((c) => c.sync.op))
+  const indicator = page.locator('.sync-button > button')
+  const connect = async () => {
+    await menu()
+    await by('同步设置').click()
+    await page.getByLabel('GitHub 仓库地址').fill('https://github.com/example/notes.git')
+    assert.equal(await page.getByLabel('停止编辑后').inputValue(), '5')
+    assert.equal(await page.getByLabel('定时检查').inputValue(), '30')
+    await by('预览同步').click()
+    await page.locator('.sync-file').waitFor()
+    assert.equal((await calls()).includes('push'), false)
+    await by('确认连接并同步').click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    await indicator.waitFor()
+  }
+  return { page, by, calls, indicator, connect }
+}
+test('GitHub sync is opt-in, confirms before publishing, pauses and disconnects without removing files', async (t) => {
+  const { page, by, calls, indicator, connect } = await syncUI(t)
+  assert.equal(await indicator.count(), 0)
+  assert.deepEqual(await calls(), ['status'])
+  await connect()
+  assert.deepEqual((await calls()).slice(-3), ['preview', 'apply', 'push'])
+  await indicator.click()
+  await by('暂停自动同步').click()
+  await page.waitForFunction(() => window.syncState.config.paused)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.clock.fastForward(31 * 60_000)
+  assert.equal((await calls()).at(-1), 'settings')
+  await indicator.click()
+  await by('立即同步').click()
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 2)
+  await indicator.click()
+  await by('同步记录').click()
+  assert.match(await page.locator('.sync-log').innerText(), /同步完成/)
+  await page.locator('dialog header button').click()
+  await indicator.click()
+  await by('同步设置').click()
+  await by('断开同步').click()
+  await by('断开同步').click()
+  await indicator.waitFor({ state: 'detached' })
+  assert.equal((await calls()).at(-1), 'disconnect')
+  assert.equal(await page.locator('.ProseMirror h1').textContent(), '研究计划')
+})
+test('GitHub conflict choices stay local until reviewed and offline retries wait for connectivity', async (t) => {
+  const { page, by, calls, indicator, connect } = await syncUI(t)
+  await connect()
+  await page.evaluate(() => {
+    window.syncFiles = [{ kind: 'conflict', path: '笔记.md', local: '我的版本', remote: '远端版本' }]
+    window.dispatchEvent(new Event('online'))
+  })
+  await page.getByRole('button', { name: /有待确认的文件/ }).waitFor()
+  assert.equal((await calls()).at(-1), 'plan')
+  await indicator.click()
+  await by('查看待确认的文件').click()
+  assert.equal(await page.getByLabel('解决冲突 笔记.md').inputValue(), 'both')
+  await by('确认并同步').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal(
+    await page.evaluate(() => window.calls.findLast((c) => c.sync?.op === 'apply').sync.choices['笔记.md']),
+    'both',
+  )
+  await page.evaluate(() => {
+    window.offline = true
+    window.dispatchEvent(new Event('online'))
+  })
+  await page.getByRole('button', { name: /同步未完成/ }).waitFor()
+  assert.equal((await calls()).at(-1), 'plan')
+  await page.evaluate(() => {
+    window.offline = false
+    window.syncFiles = []
+    window.dispatchEvent(new Event('online'))
+  })
+  await page.getByRole('button', { name: /GitHub 同步 · 已同步/ }).waitFor()
+  assert.equal((await calls()).at(-1), 'push')
+})
+test('GitHub sync cannot replace a new unsaved edit made while waiting for the network', async (t) => {
+  const { page, by, calls, indicator, connect } = await syncUI(t)
+  await connect()
+  await page.evaluate(() => {
+    window.holdPlan = true
+    window.syncFiles = [{ path: '笔记.md', kind: 'download' }]
+  })
+  await indicator.click()
+  await by('立即同步').click()
+  await page.waitForFunction(() => !!window.resumePlan)
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' 保留我')
+  await page.evaluate(() => window.resumePlan())
+  await page.getByRole('button', { name: /同步未完成/ }).waitFor()
+  assert.equal((await calls()).filter((x) => x === 'apply').length, 1)
+  assert.match(await page.locator('.ProseMirror h1').innerText(), /保留我/)
+})
+
+const styledCombinations = ['B', 'I', 'U', 'BI', 'BU', 'IU', 'BIU']
+async function checkStyledText(area) {
+  const actual = await area.locator('p').evaluateAll((list) =>
+    list.map((p) => ({
+      text: p.textContent,
+      color: p.querySelector('[data-ink]')?.textContent,
+      styles: ['strong', 'em', 'u'].map((tag) => p.querySelector(tag)?.textContent || ''),
+    })),
+  )
+  assert.deepEqual(
+    actual,
+    styledCombinations.map((code) => ({
+      text: '前重点文字后',
+      color: '重点文字',
+      styles: [...'BIU'].map((k) => (code.includes(k) ? '重点文字' : '')),
+    })),
+  )
+}
+test('all combinations of bold, italic and underline followed by text color survive reload inside Chinese words', async (t) => {
+  const { page, editor, by, save, raw } = await setup(t)
+  await raw(travel, styledCombinations.map(() => '前重点文字后').join('\n\n'))
+  await page.reload()
+  for (const [i, code] of styledCombinations.entries()) {
+    const p = editor.locator('p').nth(i)
+    await p.click()
+    await p.evaluate((el) => getSelection().setBaseAndExtent(el.firstChild, 1, el.firstChild, 5))
+    for (const k of code)
+      await by({ B: '加粗', I: '斜体', U: '下划线' }[k] + ' (' + labelKey + k + ')').click()
+    await by('文字颜色').click()
+    await by('红色').click()
+  }
+  await save()
+  const stored = await raw(travel)
+  assert.ok(stored.includes('前<span style="color: #cd493d">***<u>重点文字</u>***</span>后'))
+  await page.reload()
+  await editor.locator('u').first().waitFor()
+  await checkStyledText(editor)
+  await by('阅读预览').click()
+  await checkStyledText(page.locator('.preview'))
+  await by('Markdown 源码').click()
+  await by('富文本编辑').click()
+  await checkStyledText(editor)
+  assert.equal(await raw(travel), stored)
+})
+test('old color tags inside stars open without literal delimiters or rewriting the source', async (t) => {
+  const { page, editor, raw, by } = await setup(t)
+  const source = styledCombinations
+    .map((code) => {
+      const delimiter = (code.includes('B') ? '**' : '') + (code.includes('I') ? '*' : '')
+      const span = '<span style="color: #218575">重点文字</span>'
+      return '前' + delimiter + (code.includes('U') ? '<u>' + span + '</u>' : span) + delimiter + '后'
+    })
+    .join('\n\n')
+  await raw(travel, source)
+  await page.reload()
+  await editor.locator('u').first().waitFor()
+  await checkStyledText(editor)
+  await by('阅读预览').click()
+  await checkStyledText(page.locator('.preview'))
+  assert.equal(await raw(travel), source)
+})
+
+test('GitHub timer restarts after an idle upload and also checks wake and exit', async (t) => {
+  const { page, calls, connect } = await syncUI(t)
+  await connect()
+  const advance = async (minutes) => {
+    for (let i = 0; i < minutes; i++) await page.clock.fastForward(60_000)
+  }
+  const count = async (op) => (await calls()).filter((c) => c === op).length
+  await advance(15)
+  await page.evaluate(() => window.dispatchEvent(new Event('znote:edited')))
+  await advance(4)
+  assert.equal(await count('push'), 1)
+  await advance(1)
+  await page.clock.fastForward(3200)
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 2)
+  await advance(11)
+  assert.equal(await count('push'), 2)
+  await advance(19)
+  await page.clock.fastForward(3200)
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 3)
+  await page.evaluate(() => window.dispatchEvent(new Event('znote:wake')))
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 4)
+  assert.equal(await page.evaluate(() => window.znoteClose()), true)
+  assert.equal(await count('leave'), 1)
 })

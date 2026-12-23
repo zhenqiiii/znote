@@ -36,7 +36,7 @@ struct Folder: Sendable {
         if path.isEmpty && !new { return root }
         let parts = path.components(separatedBy: "/")
         for (i, part) in parts.enumerated() {
-            guard !part.isEmpty, part != ".", part != "..", !part.contains("\0") else {
+            guard !part.isEmpty, part != ".", part != "..", part.lowercased() != ".git", !part.contains("\0") else {
                 throw NoteError("文件路径无效。")
             }
             url = url.appendingPathComponent(part, isDirectory: false)
@@ -59,7 +59,7 @@ struct Folder: Sendable {
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .creationDateKey, .contentModificationDateKey]
         let children = try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys),
                                                  options: hidden ? [] : [.skipsHiddenFiles])
-        return children.map { child in
+        return children.filter { $0.lastPathComponent.lowercased() != ".git" }.map { child in
             let props = try? child.resourceValues(forKeys: keys)
             let name = child.lastPathComponent
             var entry: Payload = ["path": path.isEmpty ? name : path + "/" + name,

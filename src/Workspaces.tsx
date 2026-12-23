@@ -6,6 +6,8 @@ import {
   ChevronDown,
   Folder as FolderIcon,
   FolderOpen,
+  Cloud,
+  Download,
   Pencil,
   X,
 } from 'lucide-react'
@@ -116,6 +118,8 @@ type Props = {
   folder: Folder
   names: WorkspaceNames
   pick: (sample?: boolean) => void
+  sync?: () => void
+  clone?: () => void
   reopen: (path: string) => void
   forget: (path: string) => void
   open: boolean
@@ -123,7 +127,18 @@ type Props = {
   close: () => void
 }
 
-export function WorkspaceMenu({ folder, names, pick, reopen, forget, open, toggle, close }: Props) {
+export function WorkspaceMenu({
+  folder,
+  names,
+  pick,
+  sync,
+  clone,
+  reopen,
+  forget,
+  open,
+  toggle,
+  close,
+}: Props) {
   const active = useRef<HTMLButtonElement>(null)
   const [editing, edit] = useState<string>()
   const name = names.label(folder)
@@ -132,7 +147,18 @@ export function WorkspaceMenu({ folder, names, pick, reopen, forget, open, toggl
   }, [open])
   return (
     <div className="vault pop">
-      <button className="vault-btn" title={name} aria-expanded={open} onClick={toggle}>
+      <button
+        className="vault-btn"
+        title={name}
+        aria-expanded={open}
+        onClick={toggle}
+        onContextMenu={(e) => {
+          if (sync) {
+            e.preventDefault()
+            if (!open) toggle()
+          }
+        }}
+      >
         <Brand />
         <span className="name">{name}</span>
         <ChevronDown size={15} />
@@ -143,6 +169,17 @@ export function WorkspaceMenu({ folder, names, pick, reopen, forget, open, toggl
             <FolderOpen />
             打开文件夹…<kbd>{shortcut('O')}</kbd>
           </button>
+          {clone && (
+            <button className="clone-space" onClick={clone} title="选择空文件夹，再填写 GitHub 仓库地址">
+              <Download />从 GitHub 克隆…
+            </button>
+          )}
+          {sync && (
+            <button onClick={sync}>
+              <Cloud />
+              同步设置
+            </button>
+          )}
           {!folder.sample && (
             <button onClick={() => pick(true)}>
               <BookOpen />

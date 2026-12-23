@@ -151,8 +151,15 @@ export function asDataURL(blob: Blob) {
 }
 
 function nativeFolder(root: NativeFolder): Folder {
-  const send = <T>(action: string, path: string, args = {}) =>
-    host!.postMessage({ action, path, token: root.token, ...args }) as Promise<T>
+  const send = async <T>(action: string, path: string, args = {}) => {
+    const value = (await host!.postMessage({ action, path, token: root.token, ...args })) as T
+    if (
+      !external(path) &&
+      ['write', 'writeImage', 'create', 'rename', 'move', 'trash', 'duplicate'].includes(action)
+    )
+      window.dispatchEvent(new Event('znote:edited'))
+    return value
+  }
   return {
     ...root,
     reopen: async (path) => nativeFolder(await send<NativeFolder>('workspace', path)),

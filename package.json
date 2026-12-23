@@ -1,7 +1,7 @@
 {
   "name": "znote",
   "private": true,
-  "version": "0.4.6",
+  "version": "0.5.0",
   "type": "module",
   "description": "直接在本地文件夹里读写笔记",
   "scripts": {
@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && node scripts/build.mjs",
     "app": "npm run build && bash scripts/mac.sh",
-    "test": "npm run test:editor && node scripts/native-test.mjs",
+    "test": "npm run test:editor && node scripts/native-test.mjs && npm run test:sync",
+    "test:sync": "go -C sync test -count=1 -timeout 4m ./... && node --test tests/sync.test.mjs",
     "app:win": "npm run build && node scripts/windows.mjs",
     "test:editor": "npm run build && node --test tests/editor.test.mjs tests/links.test.mjs",
     "test:win": "dotnet run --project tests/Windows/Files.csproj"

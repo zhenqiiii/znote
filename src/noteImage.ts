@@ -81,6 +81,16 @@ export function fillImage(el: HTMLImageElement, src: string, doc: LocalDoc) {
     .catch(() => {})
 }
 
+// A clone can contain thousands of images. Only reload those actually on screen.
+export function refreshLinkedImages(folder: Folder, changed: Set<string>) {
+  for (const img of document.querySelectorAll<HTMLImageElement>('.area img')) {
+    const link = linked.get(img)
+    if (!link || link.doc.folder !== folder) continue
+    const path = relativePath(link.doc.path, link.src)
+    if (path && changed.has(localPath(folder, path))) void fillImage(img, link.src, link.doc)
+  }
+}
+
 export function noteImage(doc: LocalDoc) {
   return Image.extend({
     renderMarkdown(node, helpers, context) {

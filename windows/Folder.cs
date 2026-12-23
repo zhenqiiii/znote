@@ -9,7 +9,7 @@ internal sealed record Request(int Id, string Action, string Path = "", string? 
     string? Version = null, string? Text = null, string? Image = null, string? Name = null,
     bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false, bool? Enabled = null,
     Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null,
-    string? Destination = null);
+    string? Destination = null, System.Text.Json.JsonElement? Sync = null);
 
 internal sealed record Entry(string Path, bool Dir, long Modified, long Created, bool Link = false);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
@@ -37,7 +37,7 @@ internal sealed class Folder
     private static void CheckName(string name)
     {
         var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-        if (string.IsNullOrEmpty(name) || name.EndsWith('.') || name.EndsWith(' ') ||
+        if (string.IsNullOrEmpty(name) || name.Equals(".git", StringComparison.OrdinalIgnoreCase) || name.EndsWith('.') || name.EndsWith(' ') ||
             name.IndexOfAny(['\\','/',':','*','?','"','<','>','|']) >= 0 || name.Any(char.IsControl) ||
             Devices.Contains(stem) || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT"))
               && "0123456789¹²³".Contains(stem[3])))
@@ -69,6 +69,7 @@ internal sealed class Folder
 
     private Entry[] List(string path, bool hidden) =>
         new DirectoryInfo(Resolve(path)).EnumerateFileSystemInfos()
+            .Where(f => !f.Name.Equals(".git", StringComparison.OrdinalIgnoreCase))
             .Where(f => hidden || (!f.Name.StartsWith('.') && !f.Attributes.HasFlag(FileAttributes.Hidden)))
             .Select(f => new Entry(path == "" ? f.Name : path + "/" + f.Name,
                 f is DirectoryInfo && !f.Attributes.HasFlag(FileAttributes.ReparsePoint),

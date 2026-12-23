@@ -83,6 +83,14 @@ internal sealed class MainWindow : Form
         SetWindowTheme(dark);
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
+        if (m.Msg == 0x218 && m.WParam == 0x12 && ready && !closed)
+            web.CoreWebView2.PostWebMessageAsJson("""{"command":"wake"}""");
+    }
+
     private void SetWindowTheme(bool dark)
     {
         var value = dark ? 1 : 0;
@@ -188,6 +196,8 @@ internal sealed class MainWindow : Form
 
     private void Changed(object sender, EventArgs e)
     {
+        if (e is FileSystemEventArgs file && file.Name?.Split(Path.DirectorySeparatorChar)
+            .Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase)) == true) return;
         if (IsDisposed || closed || Interlocked.Exchange(ref changePending, 1) != 0) return;
         try
         {
@@ -257,6 +267,23 @@ internal sealed class MainWindow : Form
     {
         switch (message.Action)
         {
+            case "sync" when message.Sync is JsonElement sync:
+            {
+                var active = current;
+                if (active == null || active.Token != message.Token ||
+                    string.Equals(active.Root, SamplePath, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("请先打开需要同步的笔记空间。");
+                var op = sync.GetProperty("op").GetString();
+                if (op == "status" && !Directory.Exists(Path.Combine(data, "sync"))) return new { };
+                // Only applying an approved local change set shares the file queue.
+                if (op == "apply") await disk.WaitAsync();
+                try
+                {
+                    if (current != active) throw new IOException("已切换笔记空间。");
+                    return await Task.Run(() => WorkspaceSync.Run(sync, active.Root, data));
+                }
+                finally { if (op == "apply") disk.Release(); }
+            }
             case "pdf":
             case "print":
                 return await OpenNotes.Print(web.CoreWebView2, this, message,
@@ -818,6 +845,10 @@ internal sealed class MainWindow : Form
             await TestImage(core);
             await TestImageResize(core);
             await TestDocuments(core);
+            var syncRoot = Directory.CreateDirectory(Path.Combine(data, "同步测试")).FullName;
+            var probe = await WorkspaceSync.Run(JsonSerializer.SerializeToElement(new { op = "suggest" }), syncRoot, data);
+            if (probe.GetProperty("suggested").GetProperty("branch").GetString() != "main")
+                throw new IOException("无法启动打包的 Git 同步工具。");
             testsPassed = true;
             Close();
             return;

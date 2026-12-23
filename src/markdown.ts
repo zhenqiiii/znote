@@ -50,6 +50,8 @@ function inlineHTML(tag: 'span' | 'mark') {
   const token = /^<(span|mark)(?:\s+style=["']([^"']*)["'])?\s*>([\s\S]+?)<\/\1>/i
   return Mark.create({
     name,
+    // Put the color outside Markdown emphasis when both cover the same text.
+    priority: 110,
     addAttributes: () => ({
       style: { default: '', parseHTML: (el) => cleanStyle(el.getAttribute('style') || '') },
     }),

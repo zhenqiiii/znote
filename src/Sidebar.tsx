@@ -93,6 +93,8 @@ type Props = {
   open: (path: string) => void
   split: (path: string, side: 'right' | 'bottom') => void
   pick: (sample?: boolean) => void
+  sync?: () => void
+  clone?: () => void
   reopen: (path: string) => void
   forget: (path: string) => void
   openSettings: () => void
@@ -467,6 +469,8 @@ export function Sidebar(props: Props) {
           folder={folder}
           names={props.names}
           pick={props.pick}
+          sync={props.sync}
+          clone={props.clone}
           reopen={props.reopen}
           forget={props.forget}
           open={menu === 'vault'}

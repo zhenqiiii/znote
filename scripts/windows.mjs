@@ -2,6 +2,11 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, copyFile } from 'node:fs/promises'
 
 const { version } = JSON.parse(await readFile('package.json', 'utf8'))
+execFileSync('go', ['build', '-trimpath', '-ldflags=-s -w', '-o', '../.build/znote-sync.exe', '.'], {
+  cwd: 'sync',
+  stdio: 'inherit',
+  env: { ...process.env, CGO_ENABLED: '0', GOOS: 'windows', GOARCH: 'amd64' },
+})
 const publish = [
   'publish',
   'windows/Znote.csproj',

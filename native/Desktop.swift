@@ -152,7 +152,11 @@ final class FolderWatch {
         self.changed = changed
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        guard let watch = FSEventStreamCreate(nil, { _, info, _, _, _, _ in
+        guard let watch = FSEventStreamCreate(nil, { _, info, count, raw, _, _ in
+            let paths = raw.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+            guard (0..<count).contains(where: {
+                !String(cString: paths[$0]).lowercased().split(separator: "/").contains(".git")
+            }) else { return }
             if let info { Unmanaged<FolderWatch>.fromOpaque(info).takeUnretainedValue().changed() }
         }, &context, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             0.25, FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)) else { return nil }

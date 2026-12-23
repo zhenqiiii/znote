@@ -33,9 +33,10 @@ export function useZoom() {
 
 export type Zoom = ReturnType<typeof useZoom>
 
-export function ZoomControls({ level, change }: Zoom) {
+export function ZoomControls({ level, change, sync }: Zoom & { sync?: React.ReactNode }) {
   return (
     <div className="zoom">
+      {sync}
       <Tool label="缩小" size={14} icon={Minus} disabled={level <= min} onClick={() => change('-')} />
       <button onClick={() => change('0')} title="恢复默认大小">
         {level}%

@@ -14,16 +14,19 @@ macOS 和 Windows 共用 [`src/`](../src/) 中的界面、Markdown 编辑器和�
 
 ## 测试与打包
 
-根据目标平台安装开发工具。Mac 需要 Apple 命令行开发工具。Windows 需要 .NET 10 SDK，运行桌面程序还需要 WebView2。
+两端都需要 Git 和 Go 1.25 或更新版本，发布流程使用 Go 1.26。Mac 需要 Apple 命令行开发工具。Windows 需要 .NET 10 SDK，运行桌面程序还需要 WebView2。
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm test` | 在独立的 Chrome 环境中测试编辑器、空间切换和更新开关，再测试当前平台的本地读写、空间列表和更新包校验。 |
+| `npm test` | 在独立的 Chrome 环境中测试编辑器、空间切换和更新开关，再测试当前平台的本地读写、空间列表、更新包校验和 Git 同步。 |
+| `npm run test:sync` | 用两个临时笔记目录和一个独立的本地 Git 仓库测试双向同步、冲突、离线重试、异常回滚及计时规则，无需 GitHub 账号。 |
 | `npm run test:win` | 测试 Windows 的文件读写、空间列表、更新包校验和替换失败后的恢复。 |
 | `npm run app` | 在 Mac 上生成 `Znote.app`，同时打包支持 Apple 芯片和 Intel 芯片的通用版 ZIP。 |
 | `npm run app:win` | 生成内含 .NET 运行库的 Windows x64 EXE。 |
 
 在仓库根目录的 `release/` 中查看打包结果。两个应用都用 [`assets/Znote.png`](../assets/Znote.png) 生成图标。应用和下载文件名共用 [`package.json`](../package.json) 中的版本号。
+
+两端共用 [`sync/`](../sync/) 中的 Go 程序，通过系统 Git 同步。Mac 包内的 `Contents/Helpers/ZnoteSync` 同时支持两种芯片。Windows 将工具嵌入 EXE，运行时解压到应用配置目录的 `sync/bin/`，每次使用前核对 SHA-256。GitHub 授权交给系统 Git 管理。桌面程序通过已打开的空间定位本地目录，界面只能请求预先定义的操作。
 
 ## 配置与笔记空间
 
@@ -34,6 +37,7 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 | `settings.json` | 配置格式版本、空间显示名、上次打开的空间、自动更新开关和检查时间、侧栏宽度、缩放、隐藏文件选项和通过系统打开的单文件路径。Mac 还会保存窗口位置。 |
 | `workspaces.json` | 用户添加的目录绝对路径，按添加顺序排列。示例笔记有独立入口。 |
 | `workspaces/<标识>.json` | 单个空间的路径、附件位置、文件排序、收藏、标签顺序、分屏布局、待命名笔记和光标、滚动位置。标识由空间路径的 UTF-8 字节计算 SHA-256 得到，同名目录各自独立。 |
+| `sync/<标识>/settings.json` | 当前设备上该空间的仓库地址、分支、同步间隔、暂停状态、最近同步的版本和时间，以及最近 30 条记录。 |
 
 `settings.json` 中的 `theme` 对所有笔记空间生效。可选值为 `light`（浅色）、`dark`（深色）和 `system`（跟随系统）。旧配置没有这一项时，Znote 会跟随系统。切换外观不会改写 Markdown 中的颜色。
 

@@ -11,7 +11,7 @@ function windowsBridge(view: WindowsView): Bridge {
   let sequence = 0
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>()
   view.addEventListener('message', async ({ data }) => {
-    if (data.command === 'changed' || data.command === 'open') {
+    if (data.command === 'changed' || data.command === 'open' || data.command === 'wake') {
       window.dispatchEvent(new CustomEvent('znote:' + data.command, { detail: data.paths }))
       return
     }
