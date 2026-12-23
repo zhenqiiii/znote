@@ -112,6 +112,15 @@ export class WorkspaceSync {
     this.clock.edit(Date.now())
     if (first) this.draw()
   }
+  private changed = () => {
+    if (!this.enabled || this.stopped) return
+    // Both hosts can deliver file notifications after a download has finished.
+    // Check the disk at idle in case another app wrote too, without marking
+    // our own downloads as unsent edits. Znote saves always call edit directly.
+    const now = Date.now()
+    if (this.busy || now - this.clock.last < 2000) this.clock.observed = now
+    else this.edit()
+  }
   start(clone: boolean) {
     this.stopped = false
     const start = async () => {
@@ -145,7 +154,7 @@ export class WorkspaceSync {
     window.addEventListener('znote:wake', resume)
     window.addEventListener('focus', beat)
     window.addEventListener('znote:edited', this.edit)
-    window.addEventListener('znote:changed', this.edit)
+    window.addEventListener('znote:changed', this.changed)
     return () => {
       this.stopped = true
       clearInterval(timer)
@@ -153,7 +162,7 @@ export class WorkspaceSync {
       window.removeEventListener('znote:wake', resume)
       window.removeEventListener('focus', beat)
       window.removeEventListener('znote:edited', this.edit)
-      window.removeEventListener('znote:changed', this.edit)
+      window.removeEventListener('znote:changed', this.changed)
     }
   }
 
@@ -203,6 +212,7 @@ export class WorkspaceSync {
         }
         throw Error('请先完成输入并保存有修改的标签页。')
       }
+      this.clock.observed = 0
       if (trigger === 'checkpoint' || trigger === 'idle') {
         const revision = this.clock.revision
         const result = await this.send('checkpoint')

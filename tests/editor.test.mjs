@@ -1287,7 +1287,7 @@ async function desktop(t, automatic = false) {
         }
         if (q.op === 'settings') status.config = q.config
         if (q.op === 'disconnect') return (window.syncState = {})
-        if (q.op === 'checkpoint') status.head = 'next'
+        if (q.op === 'checkpoint' && !window.diskUnchanged) status.head = 'next'
         if (q.op === 'push') {
           status.remote = status.head
           status.last = Date.now()
@@ -3114,6 +3114,35 @@ test('old color tags inside stars open without literal delimiters or rewriting t
   await by('阅读预览').click()
   await checkStyledText(page.locator('.preview'))
   assert.equal(await raw(travel), source)
+})
+
+test('GitHub downloads stay synced after delayed disk notifications and concurrent writes are checked', async (t) => {
+  const { page, calls, indicator, connect } = await syncUI(t)
+  await page.evaluate(() => {
+    window.diskUnchanged = true
+    window.syncFiles = [{ path: '笔记.md', kind: 'download' }]
+  })
+  await connect()
+  await page.clock.fastForward(500)
+  await page.evaluate(() => window.dispatchEvent(new Event('znote:changed')))
+  assert.match(await indicator.getAttribute('aria-label'), /已同步/)
+  const waitIdle = async () => {
+    for (let i = 0; i < 5; i++) await page.clock.fastForward(60_000)
+    await page.clock.fastForward(3500)
+  }
+  await waitIdle()
+  assert.equal((await calls()).at(-1), 'checkpoint')
+  assert.equal((await calls()).filter((x) => x === 'push').length, 1)
+  await page.evaluate(() => {
+    window.diskUnchanged = false
+    window.dispatchEvent(new Event('znote:wake'))
+  })
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 2)
+  await page.evaluate(() => window.dispatchEvent(new Event('znote:changed')))
+  await waitIdle()
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 3)
+  await page.evaluate(() => window.dispatchEvent(new Event('znote:edited')))
+  await page.getByRole('button', { name: /有本地修改待同步/ }).waitFor()
 })
 
 test('GitHub timer restarts after an idle upload and also checks wake and exit', async (t) => {

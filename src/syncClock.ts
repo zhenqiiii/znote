@@ -7,6 +7,7 @@ export type Schedule = { interval: number; idle: number; paused: boolean }
 export class SyncClock {
   last = 0
   edited = 0
+  observed = 0
   revision = 0
   checkpoint = 0
   retry = 0
@@ -43,7 +44,8 @@ export class SyncClock {
     if (this.retry && now >= this.retry) return 'sync'
     if (!this.retry) {
       if (!this.last || now >= this.last + options.interval * minute) return 'sync'
-      if (this.edited && now >= this.edited + options.idle * minute) return 'idle'
+      const activity = Math.max(this.edited, this.observed)
+      if (activity && now >= activity + options.idle * minute) return 'idle'
     }
     if (this.checkpoint && now >= this.checkpoint) return 'checkpoint'
   }
