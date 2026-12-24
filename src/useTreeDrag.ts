@@ -1,19 +1,68 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
-import { containsPath, parent, type Entry } from './files'
+import { base, containsPath, parent, type DragPoint, type Entry, type Folder } from './files'
 
 type Options = {
   scroll: RefObject<HTMLDivElement | null>
   expand: (dir: string) => void
   move?: (item: Entry, dir: string) => void
+  dragFile?: Folder['dragFile']
+  drop: (item: Entry, point: DragPoint) => void
+  paste: (dir: string, ticket?: string) => void
 }
 
-// Keep sidebar moves local to this window. Dropping a file on the editor must
-// never insert its name, import a second copy or trigger an external file drag.
-export function useTreeDrag({ scroll, expand, move }: Options) {
+// A captured pointer moves files within this tree. Only a release outside
+// this window can request a copy in another Znote window.
+export function useTreeDrag({ scroll, expand, move, dragFile, drop, paste }: Options) {
   const [dragging, setDragging] = useState<Entry>()
   const badge = useRef<HTMLDivElement>(null)
   const cancel = useRef<() => void>(undefined)
   useEffect(() => () => cancel.current?.(), [])
+  const incoming = useRef({ expand, paste })
+  incoming.current = { expand, paste }
+  useEffect(() => {
+    let target: HTMLElement | null = null
+    const hint = document.createElement('div')
+    hint.className = 'move-badge copy-badge'
+    let timer = 0
+    const clear = () => {
+      clearTimeout(timer)
+      target?.removeAttribute('data-copy-active')
+      target = null
+      hint.remove()
+    }
+    const receive = (event: Event) => {
+      const { x, y, ticket } = (event as CustomEvent).detail
+      const tree = scroll.current
+      if (!tree || x == null || document.querySelector('dialog[open], .settings-page')) return clear()
+      const at = document.elementFromPoint(x * innerWidth, y * innerHeight)
+      const row = at?.closest<HTMLElement>('[data-drop-dir], [data-file-parent]')
+      const dir = row?.dataset.dropDir ?? row?.dataset.fileParent ?? ''
+      if (ticket) {
+        clear()
+        incoming.current.expand(dir)
+        incoming.current.paste(dir, ticket)
+        return
+      }
+      const next = row ?? tree.querySelector<HTMLElement>('.section-title[data-drop-dir]') ?? tree
+      if (target !== next) {
+        clear()
+        target = next
+        target.dataset.copyActive = ''
+        if (dir) timer = window.setTimeout(() => incoming.current.expand(dir), 520)
+        hint.textContent = '＋ 复制到' + (dir ? '「' + base(dir) + '」' : '根目录')
+        document.body.append(hint)
+      }
+      const left = Math.max(4, Math.min(x * innerWidth + 14, innerWidth - hint.offsetWidth - 6))
+      const top = y * innerHeight
+      hint.style.transform =
+        'translate3d(' + left + 'px,' + (top + 50 < innerHeight ? top + 12 : top - 42) + 'px,0)'
+    }
+    window.addEventListener('znote:fileDrag', receive)
+    return () => {
+      clear()
+      window.removeEventListener('znote:fileDrag', receive)
+    }
+  }, [scroll])
 
   function start(event: ReactPointerEvent, item: Entry) {
     const tree = scroll.current
@@ -40,6 +89,14 @@ export function useTreeDrag({ scroll, expand, move }: Options) {
     let lastTime = 0
     let hovered: HTMLElement | null = null
     let timer: number | undefined
+    let outside = false
+    const point = () => ({ x: x / innerWidth, y: y / innerHeight })
+    const crossing = () =>
+      dragFile && !item.dir && !item.link && (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight)
+    function relay(phase: 'over' | 'leave') {
+      outside = phase === 'over'
+      void dragFile?.(phase, item.path, point()).catch(() => {})
+    }
 
     function targetAtPointer() {
       const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-drop-dir]')
@@ -84,11 +141,19 @@ export function useTreeDrag({ scroll, expand, move }: Options) {
         else if (rect.bottom - y < edge) tree.scrollTop += ((edge - rect.bottom + y) * elapsed) / 50
       }
       highlight()
+      if (crossing()) {
+        if (!outside || x !== lastX || y !== lastY) relay('over')
+      } else if (outside) relay('leave')
+      lastX = x
+      lastY = y
       position()
       frame = requestAnimationFrame(track)
     }
 
+    let lastX = x,
+      lastY = y
     function finish() {
+      if (outside) relay('leave')
       controller.abort()
       clearTimeout(timer)
       cancelAnimationFrame(frame)
@@ -132,8 +197,11 @@ export function useTreeDrag({ scroll, expand, move }: Options) {
         x = e.clientX
         y = e.clientY
         const dir = active && e.button === 0 ? targetAtPointer()?.dataset.dropDir : undefined
+        const copy = active && e.button === 0 && crossing()
+        if (copy) outside = false
         finish()
-        if (dir !== undefined) {
+        if (copy) drop(item, point())
+        else if (dir !== undefined) {
           if (dir) expand(dir)
           move(item, dir)
         }

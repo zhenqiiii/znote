@@ -1,7 +1,7 @@
 import { buildIcons } from './icons.mjs'
 import * as esbuild from 'esbuild'
 import { copyFile, mkdir, readdir, cp, writeFile, readFile, appendFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 
 await buildIcons()
 const serve = process.argv.includes('--serve')
@@ -11,7 +11,19 @@ const options = {
   entryPoints: ['src/main.tsx'],
   outfile: 'dist/app.js',
   bundle: true,
-  loader: { '.png': 'dataurl' },
+  loader: { '.png': 'dataurl', '.woff2': 'dataurl' },
+  plugins: [
+    {
+      name: 'offline-formula-fonts',
+      setup(build) {
+        build.onLoad({ filter: /katex\.css$/ }, async ({ path }) => ({
+          contents: (await readFile(path, 'utf8')).replace(/format\("woff2"\),[^;]+;/g, 'format("woff2");'),
+          resolveDir: dirname(path),
+          loader: 'css',
+        }))
+      },
+    },
+  ],
   target: ['safari17', 'chrome119'],
   minify: !serve,
   legalComments: 'linked',

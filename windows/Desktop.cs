@@ -12,10 +12,14 @@ internal sealed class Desktop : WindowsFormsApplicationBase
     {
         this.testing = testing;
         IsSingleInstance = !testing;
+        ShutdownStyle = ShutdownMode.AfterAllFormsClose;
         StartupNextInstance += (_, args) =>
         {
-            if (MainForm is MainWindow window) window.OpenFiles(args.CommandLine);
-            args.BringToForeground = true;
+            var window = Form.ActiveForm as MainWindow ?? MainForm as MainWindow;
+            if (window == null) return;
+            window.OpenFiles(args.CommandLine);
+            window.BringForward();
+            args.BringToForeground = false;
         };
     }
 

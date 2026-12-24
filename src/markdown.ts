@@ -16,6 +16,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { fillImage, isSizedImage, noteImage } from './noteImage'
 import { paletteAttributes } from './noteColors'
+import { formulaNode, previewMath } from './formulas'
 import type { LocalDoc } from './document'
 
 const palette = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]+\))$/i
@@ -91,7 +92,7 @@ export function splitNote(text: string) {
 
 export function requiresPreview(text: string) {
   const { body } = splitNote(text)
-  if (/^ {0,3}\[[^\]\n]+\]:|^\+\+\+$|^\$\$|!?(?:\[\[.+?\]\])/m.test(body)) return true
+  if (/^ {0,3}\[[^\]\n]+\]:|^\+\+\+$|!?(?:\[\[.+?\]\])/m.test(body)) return true
   // The token checks below only examine images and HTML.
   if (!body.includes('![') && !body.includes('<')) return false
   let unsupported = false
@@ -128,7 +129,10 @@ export function requiresPreview(text: string) {
 }
 
 export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
-  const html = marked.parser(new NoteLexer().lex(splitNote(doc.text).body))
+  const body = splitNote(doc.text).body
+  const math = /\$|\\[([]/.test(body) ? previewMath() : undefined
+  const tokens = new NoteLexer(math?.parser.defaults).lex(body)
+  const html = math ? math.parser.parser(tokens) : marked.parser(tokens)
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: [
@@ -192,6 +196,7 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
         fillImage(img, img.getAttribute('src') || '', doc),
       )
     : []
+  math?.fill(fragment)
   el.replaceChildren(fragment)
   return Promise.all(ready)
 }
@@ -294,6 +299,8 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       }),
       ...(startWithTitle ? [titleShortcuts] : []),
       chineseQuote,
+      formulaNode(true),
+      formulaNode(false),
       richSearch,
       inlineHTML('span'),
       inlineHTML('mark'),

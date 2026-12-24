@@ -1,7 +1,8 @@
 import { native as host } from './platform'
 import type { WorkspaceState } from './preferences'
 export type Entry = { path: string; dir: boolean; link?: boolean; modified?: number; created?: number }
-export type FileAction = 'trash' | 'move' | 'duplicate' | 'copyPath'
+export type DragPoint = { x: number; y: number }
+export type FileAction = 'trash' | 'move' | 'duplicate' | 'copyPath' | 'copyFile'
 export type FileData =
   | { kind: 'text'; content: string; version: string; size: number }
   | { kind: 'image'; content: string; size: number; version: string }
@@ -16,7 +17,16 @@ export type Folder = {
   insensitive?: boolean
   state?: WorkspaceState
   workspaces?: string[]
-  reopen?(path: string): Promise<Folder>
+  reopen?(path: string): Promise<Folder | null>
+  newWindow?(path: string): Promise<void>
+  canPaste?(): Promise<boolean>
+  paste?(dir: string, ticket?: string): Promise<string>
+  dragFile?(
+    phase: 'over' | 'leave' | 'drop',
+    path: string,
+    point?: DragPoint,
+    version?: string,
+  ): Promise<void>
   forget?(path: string): Promise<string[]>
   list(path: string, hidden: boolean, withDates?: boolean): Promise<Entry[]>
   read(path: string): Promise<FileData>
@@ -155,14 +165,22 @@ function nativeFolder(root: NativeFolder): Folder {
     const value = (await host!.postMessage({ action, path, token: root.token, ...args })) as T
     if (
       !external(path) &&
-      ['write', 'writeImage', 'create', 'rename', 'move', 'trash', 'duplicate'].includes(action)
+      ['write', 'writeImage', 'create', 'rename', 'move', 'trash', 'duplicate', 'pasteFile'].includes(action)
     )
       window.dispatchEvent(new Event('znote:edited'))
     return value
   }
   return {
     ...root,
-    reopen: async (path) => nativeFolder(await send<NativeFolder>('workspace', path)),
+    reopen: async (path) => {
+      const result = await send<NativeFolder | null>('workspace', path)
+      return result ? nativeFolder(result) : null
+    },
+    newWindow: (path) => send('newWindow', path),
+    canPaste: () => send('canPaste', ''),
+    paste: (dir, ticket) => send('pasteFile', dir, ticket ? { name: ticket } : {}),
+    dragFile: (name, path, point, version) =>
+      send('fileDrag', path, { name, ...point, ...(version && { version }) }),
     forget: (path) => send('forget', path),
     list: (path, hidden) => send('list', path, { hidden }),
     read: (path) => send('read', path),

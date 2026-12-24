@@ -40,6 +40,7 @@ import {
   parent,
   type Entry,
   type FileAction,
+  type DragPoint,
   type Folder,
 } from './files'
 import { FileDialog, type FilePrompt } from './FileDialog'
@@ -245,6 +246,26 @@ function App() {
     }
   }
 
+  async function newWindow(path = '') {
+    if (!folder?.newWindow || !begin()) return
+    try {
+      await flushPreferences()
+      await folder.newWindow(path)
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+  useEffect(() => {
+    const update = (event: Event) => {
+      const { workspaces } = (event as CustomEvent).detail
+      setFolder((current) => current && { ...current, workspaces })
+    }
+    window.addEventListener('znote:spaces', update)
+    return () => window.removeEventListener('znote:spaces', update)
+  }, [])
+
   const ask = (type: Action['type'], dest = dir || parent(path), p?: string) => {
     if (type === 'file') return void createNote(external(dest) ? '' : dest)
     invalid('')
@@ -355,7 +376,46 @@ function App() {
     }
   }
 
+  async function copyFile(item: Entry, point?: DragPoint) {
+    const cancelDrag = () => {
+      if (point) void folder?.dragFile?.('leave', item.path).catch(() => {})
+    }
+    if (!folder?.manage || !session || !begin()) return cancelDrag()
+    try {
+      const target = session.get(item.path)
+      if (
+        target &&
+        (!(await session.flush(target)) || target.error || target.dirty || target.path !== item.path)
+      )
+        throw Error('文件尚未保存，请先解决保存问题。')
+      if (point) await folder.dragFile?.('drop', item.path, point, target?.savedVersion)
+      else {
+        await folder.manage('copyFile', item, undefined, target?.savedVersion)
+        notify('已复制「' + base(item.path) + '」')
+      }
+    } catch (e) {
+      cancelDrag()
+      notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+
+  async function pasteFile(directory: string, ticket?: string) {
+    if (!folder?.paste || !begin()) return
+    try {
+      const path = await folder.paste(directory, ticket)
+      refreshTree()
+      notify('已复制到「' + path + '」')
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      end()
+    }
+  }
+
   async function manage(action: FileAction, item: Entry, destination?: string) {
+    if (action === 'copyFile') return copyFile(item)
     if (!folder?.manage || !session || !begin()) return
     invalid('')
     try {
@@ -637,6 +697,9 @@ function App() {
           open={navigate}
           split={(p, side) => navigate(p, undefined, false, undefined, side)}
           pick={(sample) => activate(sample ? 'sample' : 'pick')}
+          newWindow={folder.newWindow ? newWindow : undefined}
+          drop={copyFile}
+          paste={pasteFile}
           sync={sync ? () => sync.open() : undefined}
           clone={native ? () => void activate('clone') : undefined}
           reopen={(path) => activate('workspace', path)}

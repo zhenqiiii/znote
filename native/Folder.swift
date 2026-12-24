@@ -145,6 +145,35 @@ struct Folder: Sendable {
         return url
     }
 
+    // Never accept an absolute source path from the destination window.
+    struct FileCopy: Sendable {
+        let folder: Folder
+        let path: String
+        let version: String?
+
+        func source() throws -> URL {
+            try folder.existingItem(path, directory: false, version: version)
+        }
+    }
+
+    func paste(_ file: FileCopy, into directory: String) throws -> String {
+        let source = try file.source()
+        let dir = try resolve(directory)
+        let taken = Set(try fm.contentsOfDirectory(atPath: dir.path).map { $0.lowercased() })
+        let name = source.lastPathComponent
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = name.dropFirst(stem.count)
+        var candidate = name, count = 1
+        while taken.contains(candidate.lowercased()) {
+            candidate = stem + (count == 1 ? " 副本" : " 副本 \(count)") + suffix
+            count += 1
+        }
+        let path = directory.isEmpty ? candidate : directory + "/" + candidate
+        let dest = try resolve(path, new: true)
+        try fm.copyItem(at: source, to: dest)
+        return path
+    }
+
     func perform(_ request: Payload) throws -> Any {
         let path = request["path"] as? String ?? ""
         let action = request["action"] as? String

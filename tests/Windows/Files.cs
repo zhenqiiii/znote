@@ -150,6 +150,18 @@ static void TestFileActions(Folder folder)
     const string copy = "附件 副本.bin";
     Send(new(40, "duplicate", "unknown.bin", Destination: copy));
     Check(File.ReadAllBytes(folder.Resolve(copy)).SequenceEqual(new byte[] {0, 255, 9}), "Binary copy changed.");
+    var transfer = new Folder.FileCopy(folder, "unknown.bin");
+    var other = new Folder(folder.Resolve("工作"));
+    foreach (var expected in new[] { "unknown.bin", "unknown 副本.bin", "unknown 副本 2.bin" })
+    {
+        var result = other.Paste(transfer, "");
+        Check(result == expected && File.ReadAllBytes(other.Resolve(result)).SequenceEqual(new byte[] { 0, 255, 9 }),
+            "Cross-window copy changed bytes or overwrote a file.");
+    }
+    Check(File.ReadAllBytes(transfer.Source()).SequenceEqual(new byte[] { 0, 255, 9 }), "Source modified.");
+    Reject(() => other.Paste(transfer with { Version = "stale" }, ""));
+    Reject(() => other.Paste(transfer, "../"));
+    Reject(() => other.Paste(transfer with { Path = "工作" }, ""));
     Reject(() => Send(new(41, "duplicate", "unknown.bin", Destination: copy)));
     Reject(() => Send(new(42, "duplicate", "工作", Dir: true, Destination: "工作副本")));
     Reject(() => Send(new(43, "move", copy, Destination: "工作/结果.md")));

@@ -1337,6 +1337,18 @@ async function desktop(t, automatic = false) {
       if (action === 'list') return window.entries?.[path] ?? [{ path: '笔记.md', dir: false }]
       if (action === 'read') return { kind: 'text', content: '# 研究计划\n', version: '1', size: 15 }
       if (action === 'copyPath') return true
+      if (action === 'newWindow' || action === 'fileDrag') return true
+      if (action === 'copyFile') {
+        window.copied = path
+        return true
+      }
+      if (action === 'canPaste') return !!window.copied
+      if (action === 'pasteFile') {
+        const file = req.name ? '来自另一窗口.md' : window.copied.split('/').pop()
+        const result = (path ? path + '/' : '') + file
+        window.entries[path].push({ path: result, dir: false })
+        return result
+      }
       if (['trash', 'move', 'duplicate'].includes(action)) {
         if (window.failFileAction) throw Error('文件被占用')
         const entries = window.entries
@@ -2446,7 +2458,9 @@ test('printing and PDF export use an isolated, paginated preview with decoded lo
   const text = await raw(travel)
   await raw(
     travel,
-    text + '\n\n|项目|值|\n|---|---|\n|入场|10|\n\n```js\nlet code = 1\n```\n\n' + '段落\n\n'.repeat(80),
+    text +
+      '\n\n|项目|值|\n|---|---|\n|入场|$2^{n+1}$|\n\n```js\nlet code = 1\n```\n\n' +
+      '段落\n\n'.repeat(80),
   )
   await page.reload()
   await page.locator('.paper table').waitFor()
@@ -2467,7 +2481,7 @@ test('printing and PDF export use an isolated, paginated preview with decoded lo
     await page.emulateMedia({ media: 'print' })
     await page.locator('#print-note img').evaluate((el) => el.decode())
     assert.equal(await page.locator('#root').isVisible(), false)
-    for (const el of ['h1', 'table', 'pre', 'mark', 'img', 'span[style]', 'ol,ul'])
+    for (const el of ['h1', 'table', 'td .formula .katex', 'pre', 'mark', 'img', 'span[style]', 'ol,ul'])
       assert.ok(await page.locator('#print-note').locator(el).first().isVisible(), el)
     const pdf = await page.pdf({ printBackground: true })
     assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length > 1)
@@ -3238,4 +3252,156 @@ test('GitHub timer restarts after an idle upload and also checks wake and exit',
   await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 4)
   assert.equal(await page.evaluate(() => window.znoteClose()), true)
   assert.equal(await count('leave'), 1)
+})
+
+test('TeX formulas in tables and blocks render offline and survive rich editing and preview', async (t) => {
+  const { page, by, raw, save, editor } = await setup(t)
+  const formulas = ['$O/\\Omega/\\Theta$', '$2^{n+1}$', '$(n+a)^b$', '$+17$', '$\\to$', '$a_1*b_2*c_3$']
+  const block = '$$\n\\frac{1}{2} + \\sqrt{x}\n$$'
+  const md = [
+    '# 复习',
+    '| 内容 | 日期 |\n| --- | --- |\n| 中文' + formulas.join(' 与 ') + '结束 | 今天 |',
+    block,
+    '\\(x_0\\) 和 $5 元，另付 $10。',
+    '\\[a < b\\]',
+    '`$x$` 和 \\$不渲染$',
+    '~~~\n$y$\n~~~',
+    '尾段',
+  ].join('\n\n')
+  await raw(travel, md)
+  await page.reload()
+  await editor.locator('h1').waitFor()
+  async function check() {
+    const cells = page.locator('.paper td .formula')
+    assert.deepEqual(await cells.evaluateAll((list) => list.map((el) => el.title)), formulas)
+    assert.equal(await page.locator('.paper .formula .katex').count(), formulas.length + 3)
+    assert.equal(await page.locator('.paper .display-formula .mfrac').count(), 1)
+    assert.equal(await page.locator('.paper code .formula').count(), 0)
+  }
+  await check()
+  await editor.locator('p').last().click()
+  await page.keyboard.insertText('补充')
+  await save()
+  const written = await raw(travel)
+  for (const raw of [...formulas, block, '\\[a < b\\]', '\\$不渲染$'])
+    assert.ok(written.includes(raw), written)
+  await by('阅读预览').click()
+  await page.locator('.preview.paper').waitFor()
+  await check()
+  await by('Markdown 源码').click()
+  await page.locator('.cm-line', { hasText: '$2^{n+1}$' }).waitFor()
+  await by('富文本编辑').click()
+  await editor.locator('h1').waitFor()
+  await check()
+})
+test('typed TeX formulas leave code alone and invalid expressions stay readable', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '# 公式\n\n无效 $\\invalidCommand{1}$\n\n输入')
+  await page.reload()
+  await editor.locator('h1').waitFor()
+  assert.ok((await editor.innerText()).includes('$\\invalidCommand{1}$'))
+  await editor.locator('p').last().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('$x^2$')
+  await editor.locator('.formula .katex').waitFor()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('$$x_2$$')
+  await editor.locator('.display-formula .katex').waitFor()
+  await save()
+  assert.ok((await raw(travel)).includes('$x^2$'))
+  assert.ok((await raw(travel)).includes('$$x_2$$'))
+})
+
+test('workspace menu groups actions and opens a separate window without replacing tabs', async (t) => {
+  const { page, menu } = await desktop(t)
+  await menu()
+  assert.deepEqual(await page.locator('.folder-picker > small').allTextContents(), [
+    '笔记空间',
+    '打开空间',
+    '当前空间 · research',
+  ])
+  await page.getByRole('button', { name: '在新窗口打开 /实验/research' }).click()
+  await menu()
+  await page.getByRole('button', { name: '在新窗口打开文件夹…' }).click()
+  assert.deepEqual(
+    await page.evaluate(() => window.calls.filter((c) => c.action === 'newWindow').map((c) => c.path)),
+    ['/实验/research', ''],
+  )
+  assert.equal(
+    await page.evaluate(() => window.calls.some((c) => c.action === 'workspace' || c.action === 'pick')),
+    false,
+  )
+  assert.equal(await page.locator('.ProseMirror h1').innerText(), '研究计划')
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent('znote:spaces', {
+        detail: { workspaces: ['/论文/research', '/新空间'], names: { '/新空间': '讲义' } },
+      }),
+    ),
+  )
+  await menu()
+  assert.match(await page.getByTitle('/新空间').innerText(), /讲义/)
+})
+
+test('sidebar file clipboard saves first, supports the root and folders, and never deletes the original', async (t) => {
+  const { page, file, right, choose, calls } = await fileMenu(t)
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('最后一笔')
+  await right('笔记.md')
+  await choose('复制文件')
+  await page.locator('.toast', { hasText: '已复制' }).waitFor()
+  assert.equal((await calls('copyFile'))[0].version, '2')
+  assert.ok((await calls('write'))[0].text.includes('最后一笔'))
+  await right('资料')
+  await choose('粘贴文件')
+  await file('资料/笔记.md').waitFor()
+  await right('资料/文献.md')
+  await choose('复制文件')
+  await page.locator('.section-title[data-drop-dir]').click({ button: 'right' })
+  await choose('粘贴文件')
+  await file('文献.md').waitFor()
+  await file('插图.png').focus()
+  await page.keyboard.press('Control+c')
+  await file('资料库').focus()
+  await page.keyboard.press('Control+v')
+  await file('资料库/插图.png').waitFor()
+  assert.equal((await calls('move')).length, 0)
+  assert.equal((await calls('trash')).length, 0)
+  assert.equal(await file('笔记.md').count(), 1)
+  await page.evaluate(() => (window.failSave = true))
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('冲突')
+  await right('笔记.md')
+  await choose('复制文件')
+  await page.locator('.toast', { hasText: '保存问题' }).waitFor()
+  assert.equal((await calls('copyFile')).length, 3)
+})
+
+test('cross-window drag copies only on drop and always targets the hovered folder', async (t) => {
+  const { page, file, calls } = await fileMenu(t)
+  const start = await file('笔记.md').boundingBox()
+  await page.mouse.move(start.x + 14, start.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 35, start.y + 8)
+  await page.mouse.move(-50, 188)
+  await page.mouse.up()
+  await page.waitForFunction(() => window.calls.some((r) => r.action === 'fileDrag' && r.name === 'drop'))
+  assert.equal((await calls('move')).length, 0)
+  assert.equal(await file('笔记.md').count(), 1)
+  const drag = async (ticket) =>
+    file('资料库').evaluate((el, ticket) => {
+      const r = el.getBoundingClientRect()
+      window.dispatchEvent(
+        new CustomEvent('znote:fileDrag', {
+          detail: { x: (r.x + 10) / innerWidth, y: (r.y + 12) / innerHeight, ticket },
+        }),
+      )
+    }, ticket)
+  await drag()
+  await page.locator('[data-copy-active]').waitFor()
+  assert.equal((await calls('pasteFile')).length, 0)
+  await drag('one-use')
+  await file('资料库/来自另一窗口.md').waitFor()
+  assert.equal((await calls('pasteFile'))[0].name, 'one-use')
+  assert.equal(await page.locator('[data-copy-active]').count(), 0)
 })

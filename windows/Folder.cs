@@ -9,7 +9,7 @@ internal sealed record Request(int Id, string Action, string Path = "", string? 
     string? Version = null, string? Text = null, string? Image = null, string? Name = null,
     bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false, bool? Enabled = null,
     Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null,
-    string? Destination = null, System.Text.Json.JsonElement? Sync = null);
+    string? Destination = null, System.Text.Json.JsonElement? Sync = null, double X = 0, double Y = 0);
 
 internal sealed record Entry(string Path, bool Dir, long Modified, long Created, bool Link = false);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
@@ -170,6 +170,29 @@ internal sealed class Folder
             || Version(File.ReadAllBytes(file)) != request.Version))
             throw new IOException("文件已被其他程序修改，请重新读取后再操作。");
         return file;
+    }
+
+    public sealed record FileCopy(Folder Folder, string Path, string? Version = null)
+    {
+        public string Source() => Folder.ExistingItem(new(0, "copyFile", Path, Version: Version));
+    }
+
+    public string Paste(FileCopy file, string directory)
+    {
+        var source = file.Source();
+        var dir = Resolve(directory);
+        var taken = new DirectoryInfo(dir).EnumerateFileSystemInfos().Select(f => f.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = Path.GetFileName(source);
+        var dot = name.LastIndexOf('.');
+        var stem = dot > 0 ? name[..dot] : name;
+        var suffix = name[stem.Length..];
+        var candidate = name;
+        for (int n = 1; taken.Contains(candidate); ++n)
+            candidate = stem + (n == 1 ? " 副本" : " 副本 " + n) + suffix;
+        var path = directory == "" ? candidate : directory + "/" + candidate;
+        File.Copy(source, Resolve(path, true));
+        return path;
     }
 
     public object Perform(Request request)

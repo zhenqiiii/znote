@@ -28,8 +28,8 @@ export class NoteLexer<Output = string, Render = string> extends Lexer<Output, R
     super({ gfm: true, ...options, tokenizer: new NoteTokenizer<Output, Render>() })
   }
   override lex(source: string) {
-    // Fenced code, HTML and link definitions can span apparent paragraph breaks.
-    if (source.length < 4096 || /\r|<|`{3}|~{3}|\]:/.test(source)) return super.lex(source)
+    // Fenced code, display math, HTML and link definitions can span apparent paragraph breaks.
+    if (source.length < 4096 || /\r|<|`{3}|~{3}|\]:|\$\$|\\\[/.test(source)) return super.lex(source)
     let start = 0
     for (const gap of source.matchAll(/\n\n(?=[\p{L}#])/gu)) {
       const end = gap.index + 2

@@ -9,6 +9,7 @@ import {
   Cloud,
   Download,
   Pencil,
+  AppWindow,
   X,
 } from 'lucide-react'
 import type { Folder } from './files'
@@ -23,6 +24,11 @@ function directoryName(folder: Folder, path: string) {
 
 export function useWorkspaceNames() {
   const [names, setNames] = useState(() => preference('workspaceNames', {}))
+  useEffect(() => {
+    const update = (event: Event) => setNames((event as CustomEvent).detail.names)
+    window.addEventListener('znote:spaces', update)
+    return () => window.removeEventListener('znote:spaces', update)
+  }, [])
   function label(folder: Folder, path = folder.id) {
     return names[path] || directoryName(folder, path)
   }
@@ -118,6 +124,7 @@ type Props = {
   folder: Folder
   names: WorkspaceNames
   pick: (sample?: boolean) => void
+  newWindow?: (path?: string) => void
   sync?: () => void
   clone?: () => void
   reopen: (path: string) => void
@@ -131,6 +138,7 @@ export function WorkspaceMenu({
   folder,
   names,
   pick,
+  newWindow,
   sync,
   clone,
   reopen,
@@ -165,42 +173,8 @@ export function WorkspaceMenu({
       </button>
       {open && (
         <Menu close={close} className="folder-picker">
-          <button onClick={() => pick()} title={native ? '打开文件夹并添加为笔记空间' : undefined}>
-            <FolderOpen />
-            打开文件夹…<kbd>{shortcut('O')}</kbd>
-          </button>
-          {clone && (
-            <button className="clone-space" onClick={clone} title="选择空文件夹，再填写 GitHub 仓库地址">
-              <Download />从 GitHub 克隆…
-            </button>
-          )}
-          {sync && (
-            <button onClick={sync}>
-              <Cloud />
-              同步设置
-            </button>
-          )}
-          {!folder.sample && (
-            <button onClick={() => pick(true)}>
-              <BookOpen />
-              打开示例笔记
-            </button>
-          )}
-          {!folder.workspaces?.includes(folder.id) && (
-            <button onClick={() => edit(folder.id)}>
-              <Pencil />
-              重命名笔记空间
-            </button>
-          )}
-          {folder.reveal && (
-            <button onClick={() => folder.reveal?.('')}>
-              <ArrowUpRight />
-              {revealLabel}
-            </button>
-          )}
           {!!folder.workspaces?.length && (
             <>
-              <hr />
               <small>笔记空间</small>
               <div className="workspaces">
                 {folder.workspaces.map((path) => {
@@ -222,6 +196,16 @@ export function WorkspaceMenu({
                           </bdi>
                         </span>
                       </button>
+                      {newWindow && !current && (
+                        <button
+                          className="workspace-action workspace-window"
+                          title="在新窗口打开"
+                          aria-label={'在新窗口打开 ' + path}
+                          onClick={() => newWindow(path)}
+                        >
+                          <AppWindow />
+                        </button>
+                      )}
                       <button
                         className="workspace-action workspace-rename"
                         title="重命名笔记空间"
@@ -247,7 +231,52 @@ export function WorkspaceMenu({
                   )
                 })}
               </div>
+              <hr />
             </>
+          )}
+          <small>打开空间</small>
+          <button onClick={() => pick()} title={native ? '在当前窗口打开文件夹' : undefined}>
+            <FolderOpen />
+            打开文件夹…<kbd>{shortcut('O')}</kbd>
+          </button>
+          {newWindow && (
+            <button onClick={() => newWindow()}>
+              <AppWindow />
+              在新窗口打开文件夹…
+            </button>
+          )}
+          {clone && (
+            <button className="clone-space" onClick={clone} title="选择空文件夹，再填写 GitHub 仓库地址">
+              <Download />从 GitHub 克隆…
+            </button>
+          )}
+          {!folder.sample && (
+            <button onClick={() => pick(true)}>
+              <BookOpen />
+              打开示例笔记
+            </button>
+          )}
+          <hr />
+          <small className="name" title={'当前空间 · ' + name}>
+            当前空间 · {name}
+          </small>
+          {sync && (
+            <button onClick={sync}>
+              <Cloud />
+              同步设置
+            </button>
+          )}
+          {!folder.workspaces?.includes(folder.id) && (
+            <button onClick={() => edit(folder.id)}>
+              <Pencil />
+              重命名笔记空间
+            </button>
+          )}
+          {folder.reveal && (
+            <button onClick={() => folder.reveal?.('')}>
+              <ArrowUpRight />
+              {revealLabel}
+            </button>
           )}
         </Menu>
       )}

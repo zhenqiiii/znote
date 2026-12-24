@@ -18,6 +18,8 @@ import {
   ChevronRight,
   ChevronsDownUp,
   Copy,
+  ClipboardPaste,
+  Files,
   CopyPlus,
   File,
   FileCode2,
@@ -56,6 +58,7 @@ import {
   type Folder,
   type Entry,
   type FileAction,
+  type DragPoint,
 } from './files'
 import { Menu, Tool } from './ui'
 import { WorkspaceMenu, type WorkspaceNames } from './Workspaces'
@@ -93,6 +96,9 @@ type Props = {
   open: (path: string) => void
   split: (path: string, side: 'right' | 'bottom') => void
   pick: (sample?: boolean) => void
+  newWindow?: (path?: string) => void
+  drop: (item: Entry, point: DragPoint) => void
+  paste: (dir: string, ticket?: string) => void
   sync?: () => void
   clone?: () => void
   reopen: (path: string) => void
@@ -211,6 +217,7 @@ const Rows = memo(function Rows({ dir, items, handlers, active, folders, target 
           <div key={path}>
             <div
               data-drop-dir={isDir ? path : undefined}
+              data-file-parent={isDir ? undefined : dir}
               onContextMenu={(e) => handlers.current.context(e, item)}
               className={'row' + (path === active ? ' current' : isDir && target === path ? ' target' : '')}
             >
@@ -389,6 +396,7 @@ export function Sidebar(props: Props) {
   const [folders, setFolders] = useState(new Set<string>())
   const [query, setQuery] = useState('')
   const [context, setContext] = useState<Context>()
+  const [canPaste, setCanPaste] = useState(false)
   const [menu, setMenu] = useState('')
   const [order, setOrder] = useState(() => readOrder(workspaceState(folder).sort))
   const [showFiles, setShowFiles] = useState(true)
@@ -431,7 +439,38 @@ export function Sidebar(props: Props) {
     scroll: scroller,
     expand,
     move: folder.manage ? props.move : undefined,
+    dragFile: folder.dragFile,
+    drop: props.drop,
+    paste: props.paste,
   })
+  useEffect(() => {
+    let active = true
+    setCanPaste(false)
+    if (context?.item.dir)
+      void folder
+        .canPaste?.()
+        .then((ok) => {
+          if (active) setCanPaste(ok)
+        })
+        .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [context, folder])
+  function paste(dir: string) {
+    expand(dir)
+    props.paste(dir)
+  }
+  function clipboard(action: 'copy' | 'paste', el: EventTarget) {
+    if (!folder.paste || !(el instanceof HTMLElement)) return false
+    const file = el.closest<HTMLElement>('.file[title], .matches button[title]')
+    const directory = file?.closest<HTMLElement>('[data-drop-dir]')?.dataset.dropDir
+    if (action === 'copy') {
+      if (!file || directory != null) return false
+      props.manage('copyFile', { path: file.title, dir: false })
+    } else paste(directory ?? (file ? parent(file.title) : ''))
+    return true
+  }
   const tree: Tree = {
     drag: start,
     order,
@@ -469,6 +508,7 @@ export function Sidebar(props: Props) {
           folder={folder}
           names={props.names}
           pick={props.pick}
+          newWindow={props.newWindow}
           sync={props.sync}
           clone={props.clone}
           reopen={props.reopen}
@@ -514,6 +554,25 @@ export function Sidebar(props: Props) {
       <div
         className="tree-scroll"
         ref={scroller}
+        tabIndex={-1}
+        onContextMenu={(e) => {
+          if (e.defaultPrevented || !folder.paste) return
+          const path =
+            (e.target as HTMLElement).closest<HTMLElement>('[data-drop-dir]')?.dataset.dropDir ?? ''
+          tree.context(e, { path, dir: true })
+        }}
+        onKeyDown={(e) => {
+          if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.repeat) return
+          const key = e.key.toLowerCase()
+          if ((key === 'c' || key === 'v') && clipboard(key === 'c' ? 'copy' : 'paste', e.target))
+            e.preventDefault()
+        }}
+        onCopy={(e) => {
+          if (clipboard('copy', e.target)) e.preventDefault()
+        }}
+        onPaste={(e) => {
+          if (clipboard('paste', e.target)) e.preventDefault()
+        }}
         onScroll={() => {
           if (menu === 'order') close()
         }}
@@ -659,8 +718,14 @@ export function Sidebar(props: Props) {
               </button>
               <button onClick={() => props.create(item.path, 'folder')}>
                 <FolderPlus />
-                新建子文件夹
+                {item.path ? '新建子文件夹' : '新建文件夹'}
               </button>
+              {folder.paste && (
+                <button aria-label="粘贴文件" disabled={!canPaste} onClick={() => paste(item.path)}>
+                  <ClipboardPaste />
+                  粘贴文件<kbd>{shortcut('V')}</kbd>
+                </button>
+              )}
             </>
           ) : (
             <button onClick={() => props.star(item.path)}>
@@ -668,14 +733,20 @@ export function Sidebar(props: Props) {
               {stars.includes(item.path) ? '取消收藏' : '收藏'}
             </button>
           )}
-          {folder.rename && (
+          {item.path && folder.rename && (
             <button onClick={() => props.create(parent(item.path), 'rename', item.path)}>
               <Pencil />
               重命名
             </button>
           )}
-          {folder.manage && (
+          {item.path && folder.manage && (
             <>
+              {!item.dir && !item.link && (
+                <button aria-label="复制文件" onClick={() => props.manage('copyFile', item)}>
+                  <Files />
+                  复制文件<kbd>{shortcut('C')}</kbd>
+                </button>
+              )}
               {!item.dir && (
                 <button onClick={() => props.manage('duplicate', item)}>
                   <CopyPlus />
@@ -698,7 +769,7 @@ export function Sidebar(props: Props) {
               {revealLabel}
             </button>
           )}
-          {folder.manage && (
+          {item.path && folder.manage && (
             <>
               <hr />
               <button className="trash-item" onClick={() => props.manage('trash', item)}>

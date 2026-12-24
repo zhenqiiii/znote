@@ -1,83 +1,112 @@
 import AppKit
 import WebKit
 
-@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-    private var window: NSWindow!
-    private var web: NoteWebView!
-    private var folder: Folder?
-    private var watcher: FolderWatch?
-    private let printing = PrintJob()
-    private var notes = OpenNotes()
-    private var pendingFiles: [URL] = []
-
-    private var token = ""
-    private var closing = false
-    private var ready = false
-    private let disk = DispatchQueue(label: "app.znote.disk", qos: .userInitiated)
-    private let data = AppData(directory: FileManager.default.urls(for: .applicationSupportDirectory,
+@MainActor final class App: NSObject, NSApplicationDelegate {
+    let disk = DispatchQueue(label: "app.znote.disk", qos: .userInitiated)
+    let data = AppData(directory: FileManager.default.urls(for: .applicationSupportDirectory,
         in: .userDomainMask)[0].appendingPathComponent("Znote", isDirectory: true))
-    private lazy var updates = MacUpdates(data: data)
-    private let resources = Bundle.main.resourceURL!
+    lazy var updates = MacUpdates(data: data)
+    var windows: [NoteWindow] = []
+    var clipboard: (file: Folder.FileCopy, change: Int)?
+    private weak var dragTarget: NoteWindow?
+    private var pendingFiles: [URL] = []
+    private var terminating = false
+    var active: NoteWindow? {
+        windows.first { $0.window.isKeyWindow } ?? windows.first { $0.window.isMainWindow } ?? windows.last
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu()
-        let cfg = WKWebViewConfiguration()
-        cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "znote")
-        let view = NoteWebView(frame: .zero, configuration: cfg)
-        view.openNotes = { [weak self] urls in self?.open(urls) }
-        web = view
-        web.navigationDelegate = self
-        web.uiDelegate = self
-        web.underPageBackgroundColor = .windowBackgroundColor
-        web.allowsBackForwardNavigationGestures = false
-        let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1240, height: 840)
-        let size = NSSize(width: min(1350, area.width * 0.925), height: min(920, area.height * 0.93))
-        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
-        window.title = "Znote"
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 740, height: 480)
-        window.center()
-        window.contentView = web
-        window.delegate = self
-        applyTheme(try? data.settings.theme)
-        web.loadFileURL(resources.appendingPathComponent("web/index.html"),
-                        allowingReadAccessTo: resources.appendingPathComponent("web"))
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(resumeSync),
-            name: NSWorkspace.didWakeNotification, object: nil)
+        let first = NoteWindow(self)
+        windows.append(first)
+        first.show()
+        first.open(pendingFiles)
+        pendingFiles.removeAll()
     }
 
-    @objc private func resumeSync() {
-        web.evaluateJavaScript("window.dispatchEvent(new Event('znote:wake'))")
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let active { active.open(urls) } else { pendingFiles.append(contentsOf: urls) }
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) { open(urls) }
-
-    private func open(_ urls: [URL]) {
-        guard ready else { pendingFiles.append(contentsOf: urls); return }
-        let paths = notes.accept(urls)
-        guard !paths.isEmpty else { return }
-        web.stopWheel()
-        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('znote:open',{detail:paths}))",
-            arguments: ["paths": paths], in: nil, in: .page, completionHandler: nil)
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    private func applyZoom(_ zoom: Int?) {
-        if let zoom, (70...180).contains(zoom) { web.pageZoom = Double(zoom) / 100 }
-    }
-
-    private func applyTheme(_ theme: String?) {
-        switch theme {
-        case "dark": window.appearance = NSAppearance(named: .darkAqua)
-        case "light": window.appearance = NSAppearance(named: .aqua)
-        default: window.appearance = nil
+    func existing(_ url: URL, except owner: NoteWindow? = nil) -> NoteWindow? {
+        let root = url.resolvingSymlinksInPath().standardizedFileURL
+        let id = try? root.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        return windows.first {
+            guard $0 !== owner, let other = $0.folder?.root else { return false }
+            if root.path == other.path { return true }
+            guard let id, let otherID = try? other.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
+            return id.isEqual(otherID)
         }
+    }
+
+    func openWindow(_ url: URL) throws {
+        if let other = existing(url) {
+            other.focus()
+            return
+        }
+        let next = NoteWindow(self)
+        next.starting = try next.activate(url)
+        windows.append(next)
+        next.show()
+        refreshSpaces(except: next)
+    }
+
+    // Route the pointer only to the frontmost Znote window under it. Each
+    // window maps its own viewport fraction to CSS pixels at its own zoom.
+    func drag(from source: NoteWindow, phase: String, file: Folder.FileCopy, x: Double, y: Double) {
+        let origin = source.web!
+        let position = CGPoint(x: x * origin.bounds.width, y: (origin.isFlipped ? y : 1 - y) * origin.bounds.height)
+        let point = source.window.convertPoint(toScreen: origin.convert(position, to: nil))
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        let target = phase == "leave" ? nil : windows.first {
+            $0 !== source && $0.ready && !$0.closing && $0.window.windowNumber == number
+        }
+        if target !== dragTarget { dragTarget?.send("fileDrag", [:]) }
+        dragTarget = target
+        guard let target else { return }
+        let view = target.web!
+        let local = view.convert(target.window.convertPoint(fromScreen: point), from: nil)
+        guard view.bounds.contains(local) else {
+            target.send("fileDrag", [:])
+            return
+        }
+        let y = view.isFlipped ? local.y : view.bounds.height - local.y
+        var details: Payload = ["x": local.x / view.bounds.width, "y": y / view.bounds.height]
+        if phase == "drop" {
+            let ticket = UUID().uuidString
+            target.drop = (ticket, file)
+            details["ticket"] = ticket
+            dragTarget = nil
+        }
+        target.send("fileDrag", details)
+    }
+
+    func refreshSpaces(except source: NoteWindow) {
+        guard windows.count > 1, let paths = try? data.paths else { return }
+        let names = (try? data.settings.workspaceNames) ?? [:]
+        for target in windows where target !== source && target.ready {
+            target.send("spaces", ["workspaces": paths, "names": names])
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if windows.isEmpty { return .terminateNow }
+        guard !terminating, !windows.contains(where: { $0.closing }) else { return .terminateCancel }
+        terminating = true
+        let pending = windows.filter { $0.ready }
+        func save(_ index: Int) {
+            guard index < pending.count else { finishUpdate(sender); return }
+            let note = pending[index]
+            note.saveForClose { ok in
+                if ok { save(index + 1) }
+                else {
+                    note.focus()
+                    self.cancelClosing(sender)
+                }
+            }
+        }
+        DispatchQueue.main.async { save(0) }
+        return .terminateLater
     }
 
     private func menu() {
@@ -126,9 +155,153 @@ import WebKit
     }
 
     @objc private func command(_ sender: NSMenuItem) {
+        guard let web = active?.web else { return }
         web.stopWheel()
         web.callAsyncJavaScript("window.znoteCommand?.(key)", arguments: ["key": sender.representedObject as? String ?? sender.keyEquivalent],
                                 in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func cancelClosing(_ sender: NSApplication) {
+        updates.restart = false
+        terminating = false
+        sender.reply(toApplicationShouldTerminate: false)
+    }
+
+    private func finishUpdate(_ sender: NSApplication) {
+        if let active { try? data.update { $0.windowFrame = active.window.frameDescriptor } }
+        let restart = updates.restart
+        do {
+            guard let swap = try updates.installIfNeeded() else {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            if !restart {
+                swap.finish()
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            let options = NSWorkspace.OpenConfiguration()
+            options.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: swap.target, configuration: options) { app, _ in
+                DispatchQueue.main.async {
+                    if app != nil {
+                        swap.finish()
+                        sender.reply(toApplicationShouldTerminate: true)
+                    } else {
+                        do { try swap.exchange(); swap.finish() }
+                        catch { NSWorkspace.shared.activateFileViewerSelecting([swap.alternate]) }
+                        self.showUpdateError("无法启动新版，请稍后重试。")
+                        self.cancelClosing(sender)
+                    }
+                }
+            }
+        } catch {
+            showUpdateError(error.localizedDescription)
+            if restart { cancelClosing(sender) }
+            else { sender.reply(toApplicationShouldTerminate: true) }
+        }
+    }
+
+    private func showUpdateError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "未能完成更新"
+        alert.informativeText = message
+        alert.runModal()
+    }
+}
+
+@MainActor final class NoteWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+    private unowned let owner: App
+    private var disk: DispatchQueue { owner.disk }
+    private var data: AppData { owner.data }
+    private var updates: MacUpdates { owner.updates }
+    var starting: Payload?
+    var drop: (ticket: String, file: Folder.FileCopy)?
+    init(_ owner: App) { self.owner = owner }
+
+    private(set) var window: NSWindow!
+    private(set) var web: NoteWebView!
+    private(set) var folder: Folder?
+    private var watcher: FolderWatch?
+    private let printing = PrintJob()
+    private var notes = OpenNotes()
+    private var pendingFiles: [URL] = []
+
+    private var token = ""
+    private(set) var closing = false
+    private(set) var ready = false
+    private let resources = Bundle.main.resourceURL!
+
+    func show() {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "znote")
+        let view = NoteWebView(frame: .zero, configuration: cfg)
+        view.openNotes = { [weak self] urls in self?.open(urls) }
+        web = view
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.underPageBackgroundColor = .windowBackgroundColor
+        web.allowsBackForwardNavigationGestures = false
+        let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1240, height: 840)
+        let size = NSSize(width: min(1350, area.width * 0.925), height: min(920, area.height * 0.93))
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.title = folder.map { $0.root.lastPathComponent + " · Znote" } ?? "Znote"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 740, height: 480)
+        window.center()
+        if let previous = owner.windows.dropLast().last {
+            window.setFrame(previous.window.frame.offsetBy(dx: 26, dy: -26), display: false)
+            window.setFrame(window.constrainFrameRect(window.frame, to: previous.window.screen), display: false)
+        }
+        window.contentView = web
+        window.delegate = self
+        applyTheme(try? data.settings.theme)
+        web.loadFileURL(resources.appendingPathComponent("web/index.html"),
+                        allowingReadAccessTo: resources.appendingPathComponent("web"))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(resumeSync),
+            name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc private func resumeSync() {
+        web.evaluateJavaScript("window.dispatchEvent(new Event('znote:wake'))")
+    }
+
+    func focus() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func send(_ event: String, _ detail: Payload) {
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('znote:' + event,{detail}))",
+            arguments: ["event":event, "detail":detail], in: nil, in: .page, completionHandler: nil)
+    }
+
+    func open(_ urls: [URL]) {
+        guard ready else { pendingFiles.append(contentsOf: urls); return }
+        let paths = notes.accept(urls)
+        guard !paths.isEmpty else { return }
+        web.stopWheel()
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('znote:open',{detail:paths}))",
+            arguments: ["paths": paths], in: nil, in: .page, completionHandler: nil)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func applyZoom(_ zoom: Int?) {
+        if let zoom, (70...180).contains(zoom) { web.pageZoom = Double(zoom) / 100 }
+    }
+
+    private func applyTheme(_ theme: String?) {
+        switch theme {
+        case "dark": window.appearance = NSAppearance(named: .darkAqua)
+        case "light": window.appearance = NSAppearance(named: .aqua)
+        default: window.appearance = nil
+        }
     }
 
     private func sample() throws -> URL {
@@ -140,7 +313,15 @@ import WebKit
         return to
     }
 
-    private func activate(_ location: URL, restoring: Bool = false) throws -> Payload {
+    private func switchTo(_ url: URL) throws -> Any {
+        if let other = owner.existing(url, except: self) {
+            other.focus()
+            return NSNull()
+        }
+        return try activate(url)
+    }
+
+    func activate(_ location: URL, restoring: Bool = false) throws -> Payload {
         let opened = try Folder(location)
         _ = try opened.list("", hidden: false)
         let isSample = opened.root.path == data.sample.resolvingSymlinksInPath().standardizedFileURL.path
@@ -148,6 +329,9 @@ import WebKit
         let paths = try data.remember(opened.root.path, sample: isSample, restoring: restoring)
         let sensitive = try? opened.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
         folder = opened
+        drop = nil
+        window?.title = opened.root.lastPathComponent + " · Znote"
+        owner.refreshSpaces(except: self)
         token = UUID().uuidString
         watcher = FolderWatch(opened.root) { [weak self] in
             self?.web.evaluateJavaScript("window.dispatchEvent(new Event('znote:changed'))")
@@ -182,7 +366,7 @@ import WebKit
             case "preferences":
                 let prefs = try data.prepare()
                 applyZoom(prefs.zoom)
-                if let frame = prefs.windowFrame { window.setFrame(from: frame) }
+                if starting == nil, let frame = prefs.windowFrame { window.setFrame(from: frame) }
                 reply(try payload(prefs), nil)
             case "migrate":
                 let prefs = try data.migrate(decode("prefs"), decode("states"))
@@ -191,6 +375,7 @@ import WebKit
             case "savePreferences":
                 let patch: Settings = try decode("prefs")
                 try data.update { $0.apply(patch) }
+                if patch.workspaceNames != nil { owner.refreshSpaces(except: self) }
                 applyZoom(patch.zoom)
                 if let theme = patch.theme { applyTheme(theme) }
                 reply(true, nil)
@@ -253,7 +438,10 @@ import WebKit
                 let prefs = try data.settings
                 notes.restore(prefs.openFiles?.values.flatMap { $0 } ?? [])
                 var result: Payload
-                if let path = prefs.lastFolder, let target = try? data.resolve(path),
+                if let starting {
+                    result = starting
+                    self.starting = nil
+                } else if let path = prefs.lastFolder, let target = try? data.resolve(path),
                    let active = try? activate(target) {
                     result = active
                 } else { result = try activate(sample(), restoring: true) }
@@ -263,26 +451,41 @@ import WebKit
                 ready = true
                 reply(result, nil)
             case "sample":
-                reply(try activate(sample()), nil)
+                reply(try switchTo(sample()), nil)
             case "workspace", "forget":
                 guard req["token"] as? String == token, let path = req["path"] as? String else {
                     throw NoteError("已切换文件夹，请重新打开菜单。")
                 }
                 if action == "forget" {
+                    guard !owner.windows.contains(where: { $0.folder?.root.path == path }) else {
+                        throw NoteError("这个笔记空间仍在使用，请先关闭对应窗口。")
+                    }
                     reply(try data.forget(path), nil)
+                    owner.refreshSpaces(except: self)
                 } else {
                     let target = try data.resolve(path)
-                    do { reply(try activate(target), nil) }
+                    do { reply(try switchTo(target), nil) }
                     catch { throw NoteError("无法打开这个目录，请检查位置或访问权限。") }
                 }
-            case "pick":
+            case "pick", "newWindow":
+                if action == "newWindow" {
+                    guard req["token"] as? String == token else { throw NoteError("已切换笔记空间。") }
+                    if let path = req["path"] as? String, !path.isEmpty {
+                        try owner.openWindow(data.resolve(path))
+                        reply(true, nil)
+                        return
+                    }
+                }
                 let picker = NSOpenPanel()
                 picker.canChooseFiles = false
                 picker.canChooseDirectories = true
                 picker.canCreateDirectories = true
                 picker.prompt = "打开文件夹"
                 guard picker.runModal() == .OK, let url = picker.url else { reply(NSNull(), nil); return }
-                reply(try activate(url), nil)
+                if action == "newWindow" {
+                    try owner.openWindow(url)
+                    reply(true, nil)
+                } else { reply(try switchTo(url), nil) }
             case "drag":
                 if let event = NSApp.currentEvent, event.type == .leftMouseDown {
                     if event.clickCount == 2 { window.zoom(nil) }
@@ -298,6 +501,47 @@ import WebKit
             default:
                 guard let opened = folder, req["token"] as? String == token else {
                     throw NoteError("已切换文件夹，请重新打开文件。")
+                }
+                if action == "canPaste" {
+                    reply(owner.clipboard?.change == NSPasteboard.general.changeCount, nil)
+                    return
+                }
+                if action == "fileDrag" || action == "copyFile" {
+                    let file = Folder.FileCopy(folder: opened, path: req["path"] as? String ?? "",
+                                               version: req["version"] as? String)
+                    if action == "fileDrag" {
+                        owner.drag(from: self, phase: req["name"] as? String ?? "leave", file: file,
+                                   x: req["x"] as? Double ?? 0, y: req["y"] as? Double ?? 0)
+                        reply(true, nil)
+                    } else {
+                        let url = try file.source()
+                        let board = NSPasteboard.general
+                        board.clearContents()
+                        guard board.writeObjects([url as NSURL]) else { throw NoteError("无法复制文件。") }
+                        owner.clipboard = (file, board.changeCount)
+                        reply(true, nil)
+                    }
+                    return
+                }
+                if action == "pasteFile" {
+                    let file: Folder.FileCopy
+                    if let ticket = req["name"] as? String {
+                        guard let transfer = drop, transfer.ticket == ticket else { throw NoteError("请重新拖动文件。") }
+                        drop = nil
+                        file = transfer.file
+                    } else {
+                        guard let clipboard = owner.clipboard, clipboard.change == NSPasteboard.general.changeCount
+                            else { throw NoteError("请先在 Znote 中复制文件。") }
+                        file = clipboard.file
+                    }
+                    let dir = req["path"] as? String ?? ""
+                    disk.async {
+                        do {
+                            let saved = try opened.paste(file, into: dir)
+                            DispatchQueue.main.async { reply(saved, nil) }
+                        } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+                    }
+                    return
                 }
                 if action == "copyImage" {
                     guard let encoded = req["image"] as? String, let bytes = Data(base64Encoded: encoded),
@@ -396,81 +640,44 @@ import WebKit
 
     func windowDidResignKey(_ notification: Notification) { web.stopWheel() }
 
+
+    func saveForClose(_ completion: @escaping (Bool) -> Void) {
+        guard ready else { completion(true); return }
+        closing = true
+        web.stopWheel()
+        web.callAsyncJavaScript("return await window.znoteClose?.() ?? true", arguments: [:], in: nil, in: .page) { result in
+            self.closing = false
+            switch result {
+            case .success(let value): completion(value as? Bool == true)
+            case .failure:
+                let alert = NSAlert()
+                alert.messageText = "未能确认更改已保存，仍要关闭吗？"
+                alert.addButton(withTitle: "取消")
+                alert.addButton(withTitle: "关闭")
+                completion(alert.runModal() == .alertSecondButtonReturn)
+            }
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        NSApp.terminate(nil)
+        guard !closing else { return false }
+        if owner.windows.count == 1 { NSApp.terminate(nil) }
+        else {
+            saveForClose { ok in
+                if ok { sender.close() }
+            }
+        }
         return false
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if !ready { return .terminateNow }
-        if !closing {
-            closing = true
-            web.stopWheel()
-            web.callAsyncJavaScript("return await window.znoteClose?.() ?? true", arguments: [:], in: nil, in: .page) { result in
-                switch result {
-                case .success(let value):
-                    if value as? Bool == true { self.finishUpdate(sender) }
-                    else { self.cancelClosing(sender) }
-                case .failure:
-                    self.updates.restart = false
-                    self.closing = false
-                    let alert = NSAlert()
-                    alert.messageText = "未能确认更改已保存，仍要退出吗？"
-                    alert.addButton(withTitle: "取消")
-                    alert.addButton(withTitle: "退出")
-                    sender.reply(toApplicationShouldTerminate: alert.runModal() == .alertSecondButtonReturn)
-                }
-            }
-        }
-        return .terminateLater
-    }
-
-    private func cancelClosing(_ sender: NSApplication) {
-        updates.restart = false
-        closing = false
-        sender.reply(toApplicationShouldTerminate: false)
-    }
-
-    private func finishUpdate(_ sender: NSApplication) {
-        try? data.update { $0.windowFrame = window.frameDescriptor }
-        let restart = updates.restart
-        do {
-            guard let swap = try updates.installIfNeeded() else {
-                sender.reply(toApplicationShouldTerminate: true)
-                return
-            }
-            if !restart {
-                swap.finish()
-                sender.reply(toApplicationShouldTerminate: true)
-                return
-            }
-            let options = NSWorkspace.OpenConfiguration()
-            options.createsNewApplicationInstance = true
-            NSWorkspace.shared.openApplication(at: swap.target, configuration: options) { app, _ in
-                DispatchQueue.main.async {
-                    if app != nil {
-                        swap.finish()
-                        sender.reply(toApplicationShouldTerminate: true)
-                    } else {
-                        do { try swap.exchange(); swap.finish() }
-                        catch { NSWorkspace.shared.activateFileViewerSelecting([swap.alternate]) }
-                        self.showUpdateError("无法启动新版，请稍后重试。")
-                        self.cancelClosing(sender)
-                    }
-                }
-            }
-        } catch {
-            showUpdateError(error.localizedDescription)
-            if restart { cancelClosing(sender) }
-            else { sender.reply(toApplicationShouldTerminate: true) }
-        }
-    }
-
-    private func showUpdateError(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = "未能完成更新"
-        alert.informativeText = message
-        alert.runModal()
+    func windowWillClose(_ notification: Notification) {
+        watcher = nil
+        ready = false
+        web.stopWheel()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "znote", contentWorld: .page)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        owner.windows.removeAll { $0 === self }
+        if let root = owner.active?.folder?.root { try? data.update { $0.lastFolder = root.path } }
     }
 }
 

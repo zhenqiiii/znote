@@ -129,6 +129,26 @@ import Foundation
         try apply("duplicate", "binary.dat", copy)
         let bytes = try Data(contentsOf: folder.resolve(copy))
         assert(bytes == Data([0, 1, 0, 255]))
+        let transfer = Folder.FileCopy(folder: folder, path: "binary.dat", version: nil)
+        let other = try Folder(folder.resolve("文档"))
+        for expected in ["binary.dat", "binary 副本.dat", "binary 副本 2.dat"] {
+            let result = try other.paste(transfer, into: "")
+            let file = try Data(contentsOf: other.resolve(result))
+            assert(result == expected && file == bytes)
+        }
+        let original = try Data(contentsOf: transfer.source())
+        assert(original == bytes)
+        expectFailure("stale clipboard file") {
+            _ = try other.paste(.init(folder: folder, path: "binary.dat", version: "wrong"), into: "")
+        }
+        expectFailure("paste outside") { _ = try folder.paste(transfer, into: "../") }
+        expectFailure("paste through link") { _ = try folder.paste(transfer, into: "link") }
+        expectFailure("linked clipboard file") {
+            _ = try other.paste(.init(folder: folder, path: "link/保留.md", version: nil), into: "")
+        }
+        expectFailure("copy directory") {
+            _ = try other.paste(.init(folder: folder, path: "文档", version: nil), into: "")
+        }
         expectFailure("overwrite copy") { try apply("duplicate", "binary.dat", copy) }
         expectFailure("duplicate directory") { try apply("duplicate", "文档", "副本", dir: true) }
         expectFailure("overwrite on move") { try apply("move", copy, "文档/保留.md") }

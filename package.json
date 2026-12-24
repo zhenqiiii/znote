@@ -1,7 +1,7 @@
 {
   "name": "znote",
   "private": true,
-  "version": "0.5.2",
+  "version": "0.5.3",
   "type": "module",
   "description": "直接在本地文件夹里读写笔记",
   "scripts": {
@@ -36,6 +36,7 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
     "dompurify": "^3.5.1",
+    "katex": "^0.19.1",
     "lucide-react": "^1.94.0",
     "marked": "^17.0.6",
     "react": "^19.3.1",
