@@ -1289,6 +1289,10 @@ async function desktop(t, automatic = false) {
         if (q.op === 'disconnect') return (window.syncState = {})
         if (q.op === 'checkpoint' && !window.diskUnchanged) status.head = 'next'
         if (q.op === 'push') {
+          if (window.uploadFailure) {
+            status.log = [{ at: Date.now(), text: window.uploadFailure }]
+            return { ...status, error: window.uploadFailure }
+          }
           status.remote = status.head
           status.last = Date.now()
           status.log = [{ at: status.last, text: '同步完成' }]
@@ -3002,6 +3006,30 @@ test('GitHub sync is opt-in, confirms before publishing, pauses and disconnects 
   await indicator.waitFor({ state: 'detached' })
   assert.equal((await calls()).at(-1), 'disconnect')
   assert.equal(await page.locator('.ProseMirror h1').textContent(), '研究计划')
+})
+test('GitHub first upload failure keeps the connection, shows the reason and lets the user retry', async (t) => {
+  const { page, by, indicator, calls } = await syncUI(t)
+  const reason = '上传失败（HTTP 502）。传输中断，请稍后重试。'
+  await page.evaluate((message) => (window.uploadFailure = message), reason)
+  await page.locator('.vault-btn').click()
+  await by('同步设置').click()
+  await page.getByLabel('GitHub 仓库地址').fill('https://github.com/example/notes.git')
+  await by('预览同步').click()
+  await by('确认连接并同步').click()
+  await page.getByText('同步未完成 · 本地修改已保存', { exact: true }).waitFor()
+  assert.equal(await page.locator('dialog [role=alert]').innerText(), reason)
+  assert.equal(await page.getByLabel('GitHub 仓库地址').inputValue(), 'https://github.com/example/notes.git')
+  await page.locator('dialog header button').click()
+  await indicator.click()
+  await by('同步记录').click()
+  assert.ok((await page.locator('.sync-log').innerText()).includes(reason))
+  await by('关闭').last().click()
+  await page.evaluate(() => (window.uploadFailure = ''))
+  await indicator.click()
+  await by('立即同步').click()
+  await page.getByRole('button', { name: /GitHub 同步 · 已同步/ }).waitFor()
+  assert.equal((await calls()).filter((c) => c === 'preview').length, 1)
+  assert.equal((await calls()).filter((c) => c === 'push').length, 2)
 })
 test('GitHub conflict choices stay local until reviewed and offline retries wait for connectivity', async (t) => {
   const { page, by, calls, indicator, connect } = await syncUI(t)

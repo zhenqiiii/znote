@@ -35,22 +35,26 @@ const icons = {
   conflict: CircleAlert,
 }
 
-function timestamp(time?: number) {
-  return time
-    ? new Date(time).toLocaleString('zh-CN', {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : '尚未同步'
+function timestamp(time: number) {
+  return new Date(time).toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function status(s: WorkspaceSync) {
+  if (s.state.last) return s.label + ' · ' + timestamp(s.state.last)
+  if (s.error && s.state.head && s.pending) return '同步未完成 · 本地修改已保存'
+  return s.label
 }
 
 export function SyncIndicator({ sync: s }: { sync: WorkspaceSync }) {
   const [menu, toggle] = useState(false)
   const c = s.state.config
   if (!c) return null
-  const info = s.label + ' · ' + timestamp(s.state.last)
+  const info = status(s)
   const icon = s.busy
     ? RefreshCw
     : s.review || s.error
@@ -312,9 +316,7 @@ export function SyncDialog({ sync: s, name }: { sync: WorkspaceSync; name: strin
                 </>
               )}
               {s.enabled ? (
-                <p>
-                  {s.label} · {timestamp(s.state.last)}
-                </p>
+                <p>{status(s)}</p>
               ) : (
                 <p>
                   {s.cloning ? '请使用空目录。' : ''}预览会初始化或读取本地 Git，确认前不会上传或改写笔记。

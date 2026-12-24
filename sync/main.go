@@ -147,7 +147,7 @@ func (e *engine) apply(req request, result *response) error {
 		e.state.Remote = t.Remote
 	}
 	summary := ""
-	if len(p.Changes) > 0 {
+	if len(p.Changes) > 0 && next != h {
 		summary = fmt.Sprintf("已处理 %d 个文件", len(p.Changes))
 	}
 	err = e.install(p.local, p.merged, func() error { return e.advanceTo(next, summary) })
@@ -192,10 +192,8 @@ func (e *engine) push(c config, leaving bool) error {
 		if head == "" {
 			return errors.New("无法确认本地版本。")
 		}
-		// An explicit full refspec, without '+' or force. A competing push is
-		// rejected and the next run re-evaluates both versions from their ancestor.
-		if _, err = e.run("push", "--porcelain", e.target(c), head+":refs/heads/"+c.Branch); err != nil {
-			return err
+		if err = e.upload(c, head); err != nil {
+			return e.recordFailure(err)
 		}
 		e.state.Remote = head
 	}
@@ -328,7 +326,7 @@ func (e *engine) execute(req request, result *response) error {
 		}
 		remote, err := e.fetch(c)
 		if err != nil {
-			return err
+			return e.recordFailure(err)
 		}
 		p, err := e.prepare(c, head, remote, first)
 		if err != nil {

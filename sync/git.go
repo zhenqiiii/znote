@@ -56,6 +56,10 @@ func (e *engine) command(input []byte, args ...string) ([]byte, int, error) {
 }
 
 func (e *engine) stream(input []byte, sink io.Writer, args ...string) ([]byte, int, error) {
+	return e.invoke(input, sink, nil, args...)
+}
+
+func (e *engine) invoke(input []byte, sink io.Writer, extra []string, args ...string) ([]byte, int, error) {
 	network := args[0] == "fetch" || args[0] == "ls-remote" || args[0] == "push"
 	deadline := 90 * time.Second
 	if e.interactive && network {
@@ -66,6 +70,7 @@ func (e *engine) stream(input []byte, sink io.Writer, args ...string) ([]byte, i
 	// No hooks, background GC, optional index writes, submodule traversal or
 	// automatic line ending conversions while exchanging raw Markdown bytes.
 	flags := []string{"--no-pager", "--no-optional-locks", "-c", "core.hooksPath=" + filepath.Join(e.dir, "no-hooks"), "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "gc.auto=0", "-c", "submodule.recurse=false", "-c", "fetch.fsckObjects=true", "-c", "http.followRedirects=false", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no"}
+	flags = append(flags, extra...)
 	cmd := exec.CommandContext(ctx, e.git, append(flags, args...)...)
 	hideWindow(cmd)
 	cmd.Dir = e.root
@@ -83,7 +88,8 @@ func (e *engine) stream(input []byte, sink io.Writer, args ...string) ([]byte, i
 	}
 	protocols := "https:ssh"
 	if e.transport != nil {
-		protocols = "file"
+		// Tests use bare repositories and a loopback HTTP server.
+		protocols = "file:http"
 		cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	}
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+protocols,
@@ -107,26 +113,25 @@ func (e *engine) stream(input []byte, sink io.Writer, args ...string) ([]byte, i
 		return output.Bytes(), 0, nil
 	}
 	if ctx.Err() != nil {
+		if network {
+			return nil, -1, networkFailure(args[0], "operation timed out")
+		}
 		return nil, -1, errors.New("连接超时，已保留本地内容。")
 	}
 	code := -1
 	if cmd.ProcessState != nil {
 		code = cmd.ProcessState.ExitCode()
 	}
-	// Do not forward helper messages containing credential or URL data to the webview.
-	detail := strings.ToLower(stderr.String())
-	switch {
-	case strings.Contains(detail, "non-fast-forward") || strings.Contains(detail, "fetch first") || strings.Contains(detail, "[rejected]"):
-		err = errors.New("另一台设备刚刚推送了修改，请重新同步。")
-	case strings.Contains(detail, "authentication") || strings.Contains(detail, "permission denied") || strings.Contains(detail, "publickey") || strings.Contains(detail, "username") || strings.Contains(detail, "403") || strings.Contains(detail, "repository not found") || strings.Contains(detail, "host key verification"):
-		err = errors.New("仓库不存在或授权失败。请核对地址和权限，使用 Git 凭据管理器登录或配置 GitHub SSH 密钥。")
-	case strings.Contains(detail, "index.lock"):
+	if network {
+		// With --porcelain, Git reports branch rejections on stdout.
+		detail := stderr.String()
+		if args[0] == "push" {
+			detail += "\n" + output.String()
+		}
+		err = networkFailure(args[0], detail)
+	} else if strings.Contains(stderr.String(), "index.lock") {
 		err = errors.New("其他程序正在操作 Git，请稍后再试。")
-	case strings.Contains(detail, "rejected") || strings.Contains(detail, "protected branch"):
-		err = errors.New("仓库拒绝了推送，请检查分支保护和写入权限。")
-	case network:
-		err = errors.New("暂时无法连接仓库，请检查网络和 Git 授权。本地内容已保留。")
-	default:
+	} else {
 		err = fmt.Errorf("无法执行 Git %s，请检查 Git 版本、仓库状态及文件权限。", args[0])
 	}
 	return output.Bytes(), code, err
@@ -231,17 +236,28 @@ func (e *engine) target(c config) string {
 	}
 	return c.URL
 }
-func (e *engine) fetch(c config) (string, error) {
-	ref := "refs/heads/" + c.Branch
-	url := e.target(c)
-	refs, err := e.run("ls-remote", "--heads", url)
-	if err != nil {
+func (e *engine) remoteTip(c config) (string, error) {
+	refs, err := e.run("ls-remote", "--heads", e.target(c))
+	if err != nil || refs == "" {
 		return "", err
 	}
-	// A typo or a failed login must not leave a new vault stuck on a
-	// non-existent branch. Check the remote before initializing the folder.
-	if refs != "" && !strings.Contains("\n"+refs+"\n", "\t"+ref+"\n") {
-		return "", errors.New("仓库中没有此分支，请核对分支名。")
+	for _, line := range strings.Split(refs, "\n") {
+		id, ref, _ := strings.Cut(line, "\t")
+		if ref == "refs/heads/"+c.Branch {
+			if !oid.MatchString(id) {
+				return "", errors.New("无法识别远端版本。")
+			}
+			return id, nil
+		}
+	}
+	return "", errors.New("仓库中没有此分支，请核对分支名。")
+}
+
+func (e *engine) fetch(c config) (string, error) {
+	// Check the branch before creating a repository in a new note folder.
+	tip, err := e.remoteTip(c)
+	if err != nil {
+		return "", err
 	}
 	if _, err := os.Lstat(filepath.Join(e.root, ".git")); os.IsNotExist(err) {
 		if e.state.Config != nil {
@@ -251,36 +267,23 @@ func (e *engine) fetch(c config) (string, error) {
 			return "", err
 		}
 	}
-	if refs == "" {
-		if e.state.Remote != "" {
-			return "", errors.New("远端分支已删除，已暂停同步。")
-		}
-		return "", nil
+	if tip == "" && e.state.Remote != "" {
+		return "", errors.New("远端分支已删除，已暂停同步。")
 	}
-	for _, line := range strings.Split(refs, "\n") {
-		value, name, _ := strings.Cut(line, "\t")
-		if name != ref {
-			continue
-		}
-		if !oid.MatchString(value) {
-			return "", errors.New("无法识别远端版本。")
-		}
-		if e.state.Remote == value {
-			return value, nil
-		}
-		if _, err = e.run("fetch", "--no-tags", "--no-recurse-submodules", url, ref); err != nil {
-			return "", err
-		}
-		remote, err := e.run("rev-parse", "--verify", "FETCH_HEAD^{commit}")
-		if err != nil || remote != value {
-			return "", errors.New("下载时远端版本已改变，请重试。")
-		}
-		if e.state.Remote != "" {
-			if _, _, err = e.command(nil, "merge-base", "--is-ancestor", e.state.Remote, remote); err != nil {
-				return "", errors.New("远端历史已被改写，请先核对仓库。")
-			}
-		}
-		return remote, nil
+	if tip == "" || e.state.Remote == tip {
+		return tip, nil
 	}
-	return "", errors.New("仓库中没有此分支，请核对分支名。")
+	if _, err = e.run("fetch", "--no-tags", "--no-recurse-submodules", e.target(c), "refs/heads/"+c.Branch); err != nil {
+		return "", err
+	}
+	remote, err := e.run("rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	if err != nil || remote != tip {
+		return "", errors.New("下载时远端版本已改变，请重试。")
+	}
+	if e.state.Remote != "" {
+		if _, _, err = e.command(nil, "merge-base", "--is-ancestor", e.state.Remote, remote); err != nil {
+			return "", errors.New("远端历史已被改写，请先核对仓库。")
+		}
+	}
+	return remote, nil
 }

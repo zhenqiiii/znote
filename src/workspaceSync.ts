@@ -79,7 +79,10 @@ export class WorkspaceSync {
       sync: { op, ...options },
     })) as Reply
     if (this.stopped) throw Error('已切换笔记空间。')
-    if (!r || r.error) throw Error(r?.error || '无法获取同步结果。')
+    if (!r || r.error) {
+      if (r?.log && this.enabled) this.state.log = r.log
+      throw Error(r?.error || '无法获取同步结果。')
+    }
     if (op !== 'suggest')
       this.state = { config: r.config, last: r.last, head: r.head, remote: r.remote, log: r.log }
     return r
