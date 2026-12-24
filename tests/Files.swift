@@ -120,6 +120,41 @@ import Foundation
         expectFailure("invalid tag") { _ = try parse(tag:"v0.10.0-rc") }
     }
 
+    static func copyWithImages(_ folder: Folder, to other: Folder) throws {
+        let fm = FileManager.default
+        let original = Data("![](a.png)\r\n![](b.png)\n".utf8)
+        let path = "原文.md"
+        try original.write(to: folder.resolve(path, new: true))
+        for name in ["a.png", "b.png"] {
+            try Data(name.utf8).write(to: folder.resolve(name, new: true))
+        }
+        let note = Folder.CopiedNote(id: "copy", name: path, images: ["a.png", "b.png"], parts: [], order: [])
+        let copy = Folder.FileCopy(folder: folder, path: path, version: Folder.version(original), note: note)
+        func plan(_ names: [String], dir: String = "资料/图", id: String = "copy") -> Folder.NotePlan {
+            .init(id: id, directory: dir, names: names, text: "![](资料/图/1.png)\r\n![](资料/图/2.png)\n")
+        }
+        let ok = plan(["1.png", "2.png"])
+        expectFailure("expired plan") { _ = try other.paste(copy, into: "", plan: plan(ok.names, id: "old")) }
+        expectFailure("attachment escape") { _ = try other.paste(copy, into: "", plan: plan(ok.names, dir: "..")) }
+        expectFailure("partial write") { _ = try other.paste(copy, into: "", plan: plan(["1.png", "1.png"])) }
+        assert(!fm.fileExists(atPath: other.root.appendingPathComponent("资料").path))
+        assert(!fm.fileExists(atPath: other.root.appendingPathComponent(path).path))
+        let saved = try other.paste(copy, into: "", plan: ok)
+        let written = try Data(contentsOf: other.resolve(saved))
+        assert(written == Data(ok.text.utf8))
+        expectFailure("collision with existing image") {
+            _ = try other.paste(copy, into: "", plan: plan(["3.png", "1.png"]))
+        }
+        let first = try Data(contentsOf: other.resolve("资料/图/1.png"))
+        assert(first == Data("a.png".utf8))
+        assert(!fm.fileExists(atPath: other.root.appendingPathComponent("资料/图/3.png").path))
+        try fm.removeItem(at: folder.resolve("b.png"))
+        expectFailure("missing image") { _ = try other.paste(copy, into: "", plan: plan(ok.names, dir: "新")) }
+        let source = try Data(contentsOf: copy.source())
+        assert(source == original)
+        print("PASS: Mac note and image copies, duplicate names, missing sources, rollback")
+    }
+
     static func fileActions(_ folder: Folder) throws {
         let fm = FileManager.default
         func apply(_ action: String, _ path: String, _ dest: String = "", dir: Bool = false) throws {
@@ -131,6 +166,7 @@ import Foundation
         assert(bytes == Data([0, 1, 0, 255]))
         let transfer = Folder.FileCopy(folder: folder, path: "binary.dat", version: nil)
         let other = try Folder(folder.resolve("文档"))
+        try copyWithImages(folder, to: other)
         for expected in ["binary.dat", "binary 副本.dat", "binary 副本 2.dat"] {
             let result = try other.paste(transfer, into: "")
             let file = try Data(contentsOf: other.resolve(result))

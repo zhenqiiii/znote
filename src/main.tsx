@@ -47,6 +47,7 @@ import { FileDialog, type FilePrompt } from './FileDialog'
 import { Session } from './session'
 import { Tabs } from './Tabs'
 import { applyMove, linkPlan, movedPath } from './links'
+import { copySource, planImageMoves, planNote, type CopiedNote } from './copyNote'
 import { type FindRequest, literal } from './search'
 import { printNote, renderedMatches } from './print'
 import { useFiles } from './useFiles'
@@ -75,6 +76,7 @@ import { WorkspaceSync } from './workspaceSync'
 import { SyncDialog, SyncIndicator } from './Sync'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
+type ImageChoice = 'include' | 'noteOnly' | 'cancel'
 
 function App() {
   const appearance = useAppearance()
@@ -94,6 +96,11 @@ function App() {
     dest: string
     resolve: (ok: boolean) => void
   }>()
+  const [confirmImages, setConfirmImages] = useState<{
+    note: CopiedNote
+    moving: boolean
+    resolve: (choice: ImageChoice) => void
+  }>()
   const [, redraw] = useReducer((v) => v + 1, 0)
   const history = { paths: session?.history ?? [], index: session?.index ?? -1 }
   const [dir, selectDir] = useState('')
@@ -111,7 +118,8 @@ function App() {
   const [prompt, setPrompt] = useState<FilePrompt>()
   const [formError, invalid] = useState('')
   const [toast, message] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState<'copy' | 'busy'>()
+  const busy = !!operation
   const lock = useRef(false)
   const search = useRef<HTMLInputElement>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -135,15 +143,15 @@ function App() {
     [session],
   )
   useEffect(() => sync?.start(cloneInto.current === session), [sync, session])
-  const begin = () => {
+  const begin = (kind: 'copy' | 'busy' = 'busy') => {
     if (lock.current) return false
-    setBusy(true)
+    setOperation(kind)
     lock.current = true
     return true
   }
   const end = () => {
     lock.current = false
-    setBusy(false)
+    setOperation(undefined)
   }
   const changeStars = (paths: string[]) => {
     setStars(paths)
@@ -290,22 +298,44 @@ function App() {
     }
   }
 
-  async function updatePaths(source: string, destination?: string, modified?: string[]) {
+  async function updatePaths(
+    source: string,
+    destination?: string,
+    modified?: string[],
+    imagePath?: (p: string) => string | undefined,
+  ) {
     if (!session) return
-    const rewrite = (p: string) => movedPath(p, source, destination)
+    const rewrite = (p: string) => imagePath?.(p) ?? movedPath(p, source, destination)
     const updated = stars.map(rewrite).filter(Boolean)
     if (updated.some((p, i) => stars[i] !== p) || updated.length !== stars.length) changeStars(updated)
-    await session.remap(source, destination, modified)
+    await session.remap(rewrite, modified)
     selectDir(rewrite(dir))
     refreshTree()
   }
 
+  async function askImages(note: CopiedNote, moving: boolean) {
+    const choice = await new Promise<ImageChoice>((resolve) => setConfirmImages({ note, moving, resolve }))
+    setConfirmImages(undefined)
+    return choice
+  }
+
   // One plan is shared by drag, the move dialog, explicit rename and first-line naming.
-  async function relocate(source: string, dest: string, item?: Entry) {
+  async function relocate(source: string, dest: string, item?: Entry, dragged = false) {
     if (!folder?.rename || !session) return false
     const tab = session.get(source)
     const version = tab?.savedVersion
-    const edits = await linkPlan(folder, source, dest)
+    let moveVersion = version
+    let images: Awaited<ReturnType<typeof planImageMoves>> | undefined
+    if (dragged && item && !item.dir && isNote(source)) {
+      const copy = await copySource(folder, source, tab)
+      if (copy.note) {
+        const choice = await askImages(copy.note, true)
+        if (choice === 'cancel') return false
+        moveVersion = copy.version
+        if (choice === 'include') images = await planImageMoves(folder, dest, attachments, copy.note)
+      }
+    }
+    const edits = await linkPlan(folder, source, dest, images?.lookup)
     if (tab?.dirty || tab?.composing || tab?.savedVersion !== version)
       throw new Error('笔记有新的修改，本次操作已取消。')
     const others = edits.filter((e) => e.path !== source).map((e) => e.path)
@@ -321,16 +351,31 @@ function App() {
     await applyMove(
       folder,
       edits,
-      () =>
-        item ? folder.manage!('move', item, dest, version) : folder.rename!(source, base(dest), version),
-      () =>
-        item ? folder.manage!('move', { ...item, path: dest }, source) : folder.rename!(dest, base(source)),
+      async () => {
+        await images?.move()
+        try {
+          if (item) await folder.manage!('move', item, dest, moveVersion)
+          else await folder.rename!(source, base(dest), version)
+        } catch (e) {
+          await images?.undo()
+          throw e
+        }
+      },
+      async () => {
+        try {
+          if (item) await folder.manage!('move', { ...item, path: dest }, source)
+          else await folder.rename!(dest, base(source))
+        } finally {
+          await images?.undo()
+        }
+      },
     )
     if (!item) session.unnamed.delete(source)
     await updatePaths(
       source,
       dest,
       edits.map((e) => e.next),
+      images?.lookup,
     )
     return true
   }
@@ -380,7 +425,7 @@ function App() {
     const cancelDrag = () => {
       if (point) void folder?.dragFile?.('leave', item.path).catch(() => {})
     }
-    if (!folder?.manage || !session || !begin()) return cancelDrag()
+    if (!folder?.manage || !session || !begin('copy')) return cancelDrag()
     try {
       const target = session.get(item.path)
       if (
@@ -388,9 +433,10 @@ function App() {
         (!(await session.flush(target)) || target.error || target.dirty || target.path !== item.path)
       )
         throw Error('文件尚未保存，请先解决保存问题。')
-      if (point) await folder.dragFile?.('drop', item.path, point, target?.savedVersion)
+      const { version, note } = await copySource(folder, item.path, target)
+      if (point) await folder.dragFile?.('drop', item.path, point, version, note)
       else {
-        await folder.manage('copyFile', item, undefined, target?.savedVersion)
+        await folder.manage('copyFile', item, undefined, version, note)
         notify('已复制「' + base(item.path) + '」')
       }
     } catch (e) {
@@ -402,11 +448,23 @@ function App() {
   }
 
   async function pasteFile(directory: string, ticket?: string) {
-    if (!folder?.paste || !begin()) return
+    if (!folder?.paste || !begin('copy')) return
     try {
-      const path = await folder.paste(directory, ticket)
+      const source = await folder.paste(directory, ticket)
+      if (!source) return
+      let path = source
+      let count = 0
+      if (typeof source !== 'string') {
+        const choice = ticket ? await askImages(source, false) : 'include'
+        const plan = choice === 'include' ? await planNote(folder, directory, attachments, source) : choice
+        const result = await folder.paste(directory, ticket, plan)
+        if (choice === 'cancel') return
+        if (typeof result !== 'string') throw Error('复制内容已改变，请重新复制。')
+        path = result
+        if (choice === 'include') count = source.images.length
+      }
       refreshTree()
-      notify('已复制到「' + path + '」')
+      notify('已复制到「' + path + '」' + (count ? '，包含 ' + count + ' 张图片' : ''))
     } catch (e) {
       notify(errorText(e))
     } finally {
@@ -414,9 +472,9 @@ function App() {
     }
   }
 
-  async function manage(action: FileAction, item: Entry, destination?: string) {
+  async function manage(action: FileAction, item: Entry, destination?: string, dragged = false) {
     if (action === 'copyFile') return copyFile(item)
-    if (!folder?.manage || !session || !begin()) return
+    if (!folder?.manage || !session || !begin(action === 'duplicate' ? 'copy' : 'busy')) return
     invalid('')
     try {
       if (action === 'copyPath') {
@@ -429,18 +487,19 @@ function App() {
         notify('当前笔记保存失败，操作已取消。')
         return
       }
-      const version = session.get(item.path)?.savedVersion
       if (action === 'duplicate') {
         const copy = await duplicatePath(folder, item.path)
-        await folder.manage(action, item, copy, version)
+        const { version, note } = await copySource(folder, item.path, session.get(item.path))
+        const plan = note && (await planNote(folder, parent(copy), attachments, note))
+        await folder.manage(action, item, copy, version, note, plan)
         notify('已创建「' + base(copy) + '」')
         refreshTree()
         return
       }
       if (action === 'move' && destination) {
-        if (!(await relocate(item.path, destination, item))) return
+        if (!(await relocate(item.path, destination, item, dragged))) return
       } else {
-        await folder.manage(action, item, destination, version)
+        await folder.manage(action, item, destination, session.get(item.path)?.savedVersion)
         await updatePaths(item.path)
       }
       setPrompt(undefined)
@@ -715,7 +774,7 @@ function App() {
           star={star}
           stars={stars}
           create={(dir, type, path) => ask(type, dir, path)}
-          move={(item, dir) => void manage('move', item, join(dir, base(item.path)))}
+          move={(item, dir) => void manage('move', item, join(dir, base(item.path)), true)}
           manage={(action, item) => {
             if (action === 'move' || action === 'trash') {
               invalid('')
@@ -969,7 +1028,7 @@ function App() {
           updates={updates.section}
         />
       )}
-      {busy && <div className="busy" />}
+      {operation === 'busy' && <div className="busy" />}
       {toast && (
         <div className="toast" role="status">
           <span>{toast}</span>
@@ -1052,6 +1111,32 @@ function App() {
               </footer>
             </form>
           )}
+        </Modal>
+      )}
+      {confirmImages && (
+        <Modal
+          title={confirmImages.moving ? '同时移动图片？' : '同时复制图片？'}
+          close={() => confirmImages.resolve('cancel')}
+        >
+          <p>
+            「{confirmImages.note.name}」引用了 {confirmImages.note.images.length} 张本地图片。
+          </p>
+          <p>
+            {confirmImages.moving
+              ? '只移动笔记时，图片会留在原处，笔记中的相对路径会自动更新。'
+              : '原笔记和图片都会保留。仅复制笔记时，新空间可能无法显示图片。'}
+          </p>
+          <footer>
+            <button className="left" onClick={() => confirmImages.resolve('cancel')}>
+              取消
+            </button>
+            <button onClick={() => confirmImages.resolve('noteOnly')}>
+              {confirmImages.moving ? '仅移动笔记' : '仅复制笔记'}
+            </button>
+            <button className="primary" onClick={() => confirmImages.resolve('include')}>
+              {confirmImages.moving ? '同时移动图片' : '同时复制图片'}
+            </button>
+          </footer>
         </Modal>
       )}
       {confirmLinks && (

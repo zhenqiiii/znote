@@ -1,6 +1,5 @@
 import { LocalDoc } from './document'
 import { base, type FileData, type Folder } from './files'
-import { movedPath } from './links'
 import { requiresPreview } from './markdown'
 import { WorkspaceLayout } from './layout'
 import { setWorkspaceState, workspaceState, type ReadingPosition } from './preferences'
@@ -190,9 +189,8 @@ export class Session {
     this.change()
     return next
   }
-  async remap(from: string, to?: string, modified: string[] = []) {
+  async remap(rewrite: (path: string) => string, modified: string[] = []) {
     this.capture()
-    const rewrite = (p: string) => movedPath(p, from, to)
     this.positions = new Map([...this.positions].map(([p, v]) => [rewrite(p), v] as const).filter(([p]) => p))
     this.unnamed = new Set([...this.unnamed].map(rewrite).filter(Boolean))
     this.index = this.history.slice(0, this.index + 1).filter(rewrite).length - 1

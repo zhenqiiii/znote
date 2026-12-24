@@ -77,6 +77,7 @@ import WebKit
             target.drop = (ticket, file)
             details["ticket"] = ticket
             dragTarget = nil
+            if file.note != nil { target.focus() }
         }
         target.send("fileDrag", details)
     }
@@ -508,7 +509,8 @@ import WebKit
                 }
                 if action == "fileDrag" || action == "copyFile" {
                     let file = Folder.FileCopy(folder: opened, path: req["path"] as? String ?? "",
-                                               version: req["version"] as? String)
+                                               version: req["version"] as? String,
+                                               note: req["note"] == nil ? nil : try decode("note"))
                     if action == "fileDrag" {
                         owner.drag(from: self, phase: req["name"] as? String ?? "leave", file: file,
                                    x: req["x"] as? Double ?? 0, y: req["y"] as? Double ?? 0)
@@ -527,17 +529,32 @@ import WebKit
                     let file: Folder.FileCopy
                     if let ticket = req["name"] as? String {
                         guard let transfer = drop, transfer.ticket == ticket else { throw NoteError("请重新拖动文件。") }
-                        drop = nil
-                        file = transfer.file
+                        let choice = req["choice"] as? String
+                        if choice == "cancel" {
+                            drop = nil
+                            reply(NSNull(), nil)
+                            return
+                        }
+                        var selected = transfer.file
+                        if choice == "noteOnly" { selected.note = nil }
+                        file = selected
                     } else {
                         guard let clipboard = owner.clipboard, clipboard.change == NSPasteboard.general.changeCount
                             else { throw NoteError("请先在 Znote 中复制文件。") }
                         file = clipboard.file
                     }
+                    // Let the receiving window resolve its attachment settings
+                    // and reserve names before consuming a one-use drop.
+                    if let note = file.note, req["plan"] == nil {
+                        reply(try payload(note), nil)
+                        return
+                    }
+                    let plan: Folder.NotePlan? = req["plan"] == nil ? nil : try decode("plan")
+                    if req["name"] != nil { drop = nil }
                     let dir = req["path"] as? String ?? ""
                     disk.async {
                         do {
-                            let saved = try opened.paste(file, into: dir)
+                            let saved = try opened.paste(file, into: dir, plan: plan)
                             DispatchQueue.main.async { reply(saved, nil) }
                         } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
                     }
@@ -612,9 +629,15 @@ import WebKit
                     reply(true, nil)
                     return
                 }
+                var prepared = req
+                if action == "duplicate", req["note"] != nil {
+                    prepared["note"] = try decode("note") as Folder.CopiedNote
+                    prepared["plan"] = try decode("plan") as Folder.NotePlan
+                }
+                let request = prepared
                 disk.async {
                     do {
-                        let result = try opened.perform(req)
+                        let result = try opened.perform(request)
                         DispatchQueue.main.async { reply(result, nil) }
                     } catch {
                         DispatchQueue.main.async { reply(nil, error.localizedDescription) }

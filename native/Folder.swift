@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 struct NoteError: LocalizedError {
     let detail: String
@@ -145,18 +146,35 @@ struct Folder: Sendable {
         return url
     }
 
-    // Never accept an absolute source path from the destination window.
+    struct CopiedNote: Codable, Sendable {
+        let id: String
+        let name: String
+        let images: [String]
+        let parts: [String]
+        let order: [Int]
+    }
+
+    struct NotePlan: Codable, Sendable {
+        let id: String
+        let directory: String
+        let names: [String]
+        let text: String
+    }
+
+    // Only the source window can supply image paths. The receiving window
+    // can choose new names, but never a different file to read.
     struct FileCopy: Sendable {
         let folder: Folder
         let path: String
         let version: String?
+        var note: CopiedNote? = nil
 
         func source() throws -> URL {
             try folder.existingItem(path, directory: false, version: version)
         }
     }
 
-    func paste(_ file: FileCopy, into directory: String) throws -> String {
+    func paste(_ file: FileCopy, into directory: String, plan: NotePlan? = nil) throws -> String {
         let source = try file.source()
         let dir = try resolve(directory)
         let taken = Set(try fm.contentsOfDirectory(atPath: dir.path).map { $0.lowercased() })
@@ -170,8 +188,78 @@ struct Folder: Sendable {
         }
         let path = directory.isEmpty ? candidate : directory + "/" + candidate
         let dest = try resolve(path, new: true)
-        try fm.copyItem(at: source, to: dest)
+        if file.note != nil || plan != nil {
+            try writeNoteCopy(file, to: path, plan: plan)
+        } else {
+            try fm.copyItem(at: source, to: dest)
+        }
         return path
+    }
+
+    private func writeNoteCopy(_ file: FileCopy, to dest: String, plan: NotePlan?) throws {
+        guard let note = file.note, let plan, note.id == plan.id, file.version != nil,
+              !note.images.isEmpty, note.images.count == plan.names.count,
+              ["md", "mdown", "markdown"].contains((dest as NSString).pathExtension.lowercased()) else {
+            throw NoteError("复制内容已改变，请重新复制。")
+        }
+        let text = Data(plan.text.utf8)
+        guard text.count <= Folder.textLimit else { throw NoteError("副本超过 4 MB，已取消复制。") }
+        func image(_ path: String) throws -> URL {
+            do {
+                let url = try file.folder.existingItem(path, directory: false, version: nil)
+                guard Folder.images[url.pathExtension.lowercased()] != nil else { throw NoteError("图片格式无效。") }
+                return url
+            } catch {
+                throw NoteError("无法读取图片「\(path)」，请检查路径后重新复制。")
+            }
+        }
+        for path in note.images { _ = try image(path) }
+        // Never expose a partial image or Markdown file, even if the disk fills up.
+        func publish(_ data: Data, _ path: String) throws {
+            let target = try resolve(path, new: true)
+            let temp = target.deletingLastPathComponent().appendingPathComponent(".znote-\(UUID().uuidString).tmp")
+            defer { unlink(temp.path) }
+            try data.write(to: temp, options: .withoutOverwriting)
+            try fm.moveItem(at: temp, to: resolve(path, new: true))
+        }
+        var created: [(String, String)] = []
+        var directories: [String] = []
+        do {
+            var dir = ""
+            for part in plan.directory.split(separator: "/") {
+                dir = dir.isEmpty ? String(part) : dir + "/" + part
+                if (try? resolve(dir)) == nil {
+                    try fm.createDirectory(at: resolve(dir, new: true), withIntermediateDirectories: false)
+                    directories.append(dir)
+                }
+                let url = try resolve(dir)
+                guard try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeDirectory
+                else { throw NoteError("请检查附件存放位置。") }
+            }
+            guard dir == plan.directory else { throw NoteError("附件路径无效。") }
+            for (path, name) in zip(note.images, plan.names) {
+                let source = try image(path)
+                guard !name.contains("/"), (name as NSString).pathExtension == source.pathExtension else {
+                    throw NoteError("图片名称无效。")
+                }
+                let target = dir.isEmpty ? name : dir + "/" + name
+                let data = try Data(contentsOf: source, options: .mappedIfSafe)
+                try publish(data, target)
+                created.append((target, Folder.version(data)))
+            }
+            // Publish the note last. A changed source must not produce a stale copy.
+            _ = try file.source()
+            try publish(text, dest)
+        } catch {
+            for (path, version) in created.reversed() {
+                if let url = try? resolve(path), let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                   Folder.version(data) == version { unlink(url.path) }
+            }
+            for path in directories.reversed() {
+                if let url = try? resolve(path) { rmdir(url.path) }
+            }
+            throw error
+        }
     }
 
     func perform(_ request: Payload) throws -> Any {
@@ -229,7 +317,12 @@ struct Folder: Sendable {
             let target = try resolve(dest, new: true)
             if action == "duplicate" {
                 guard !dir else { break }
-                try fm.copyItem(at: item, to: target)
+                if let note = request["note"] as? CopiedNote {
+                    let file = FileCopy(folder: self, path: path, version: request["version"] as? String, note: note)
+                    try writeNoteCopy(file, to: dest, plan: request["plan"] as? NotePlan)
+                } else {
+                    try fm.copyItem(at: item, to: target)
+                }
             } else {
                 guard !dir || !dest.lowercased().hasPrefix(path.lowercased() + "/") else {
                     throw NoteError("不能移到自己的子文件夹中。")

@@ -1,7 +1,7 @@
 {
   "name": "znote",
   "private": true,
-  "version": "0.5.3",
+  "version": "0.5.4",
   "type": "module",
   "description": "直接在本地文件夹里读写笔记",
   "scripts": {

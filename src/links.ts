@@ -35,32 +35,53 @@ export function movedPath(path: string, from: string, to?: string) {
 
 // Replace only the destination bytes. Serializing an AST here would also reformat
 // unrelated lines, front matter, whitespace and mixed line endings.
-export function rewriteLinks(text: string, note: string, from: string, to: string, insensitive = false) {
+export function rewriteLinks(
+  text: string,
+  note: string,
+  from: string,
+  to: string,
+  insensitive = false,
+  imagePath?: (path: string) => string | undefined,
+) {
   const next = movedPath(note, from, to)
   const href = (raw: string) => {
-    const target = relativePath(note, raw.replace(/\\([()])/g, '$1').replaceAll('&amp;', '&'))
+    const target = linkTarget(note, raw)
     if (!target) return raw
     const prefix = target.split('/').slice(0, from.split('/').length).join('/')
     const source =
       insensitive && prefix.normalize().toLowerCase() === from.normalize().toLowerCase() ? prefix : from
-    const moved = movedPath(target, source, to)
+    const moved = imagePath?.(target) ?? movedPath(target, source, to)
     if (moved === target && parent(note) === parent(next)) return raw
     if (imageLink(note, target) === imageLink(next, moved)) return raw
     const value = (imageLink(next, moved) || '.').replaceAll("'", '%27').replaceAll('&', '%26')
     return value + (raw.match(/[?#].*$/)?.[0] ?? '')
   }
+  let result = '',
+    last = 0
+  for (const { start, raw } of destinations(text)) {
+    const link = href(raw)
+    if (link === raw) continue
+    result += text.slice(last, start) + link
+    last = start + raw.length
+  }
+  return result + text.slice(last)
+}
+
+export function linkTarget(note: string, raw: string) {
+  return relativePath(note, raw.replace(/\\([()])/g, '$1').replaceAll('&amp;', '&'))
+}
+
+type Destination = { start: number; raw: string; image: boolean; label?: string }
+
+// Share the same code, front matter and title exclusions for moves and copies.
+export function destinations(text: string) {
+  const links: Destination[] = []
+  const references = new Set<string>()
+  const label = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
   const header = text.match(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)?.[0] || ''
   const body = text.slice(header.length)
   const token =
-    /^(?: {0,3}>[ \t]?)*[ \t]*(`{3,}|~{3,})[^\n]*|<!--[^]*?(?:-->|$)|<(?:(?:pre|code|script|style)\b)[^>]*>[^]*?<\/(?:pre|code|script|style)>|^(?: {4}|\t)[^\n]*|\\.|(`+)|<(?:img|a)\s+(?:"[^"]*"|'[^']*'|[^'">])*>|!?\[(?:\\.|[^\[\]\\]|\[[^\]\n]*\])*\]\(\s*|^ {0,3}\[[^\]\n]+\]:[ \t]*/gim
-  let result = '',
-    last = 0
-  const replace = (start: number, value: string) => {
-    const link = href(value)
-    if (link === value) return
-    result += body.slice(last, start) + link
-    last = start + value.length
-  }
+    /^(?: {0,3}>[ \t]?)*[ \t]*(`{3,}|~{3,})[^\n]*|<!--[^]*?(?:-->|$)|<(?:(?:pre|code|script|style)\b)[^>]*>[^]*?<\/(?:pre|code|script|style)>|^(?: {4}|\t)[^\n]*|\\.|(`+)|<(?:img|a)\s+(?:"[^"]*"|'[^']*'|[^'">])*>|!?\[(?:\\.|[^\[\]\\]|\[[^\]\n]*\])*\]\(\s*|!\[((?:\\.|[^\[\]\\])*)\](?:\[([^\]\n]*)\])?|^ {0,3}\[([^\]\n]+)\]:[ \t]*/gim
   for (let match; (match = token.exec(body));) {
     const raw = match[0]
     if (match[1]) {
@@ -76,15 +97,28 @@ export function rewriteLinks(text: string, note: string, from: string, to: strin
       const close = new RegExp('(?<!`)' + raw + '(?!`)', 'g')
       close.lastIndex = token.lastIndex
       if (close.exec(body)) token.lastIndex = close.lastIndex
+    } else if (match[3] !== undefined) {
+      references.add(label(match[4] || match[3]))
     } else if (/^<(?:img|a)\s/i.test(raw)) {
       const attribute = /^<img/i.test(raw) ? 'src' : 'href'
       for (const attr of raw.matchAll(/\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
         if (attr[1].toLowerCase() !== attribute) continue
         const value = attr[2] ?? attr[3] ?? attr[4]
-        replace(match.index + attr.index! + attr[0].length - value.length - (attr[4] ? 0 : 1), value)
+        links.push({
+          start:
+            header.length + match.index + attr.index! + attr[0].length - value.length - (attr[4] ? 0 : 1),
+          raw: value,
+          image: attribute === 'src',
+        })
         break
       }
     } else if (/^(?:!?\[| {0,3}\[)/.test(raw)) {
+      // A clickable image has two destinations, one inside the link label.
+      if (raw.startsWith('[') && raw.includes('![')) {
+        for (const inner of destinations(raw.slice(1, raw.lastIndexOf(']')))) {
+          links.push({ ...inner, start: header.length + match.index + 1 + inner.start })
+        }
+      }
       const ref = /:\s*$/.test(raw)
       const angle = body[token.lastIndex] === '<'
       const start = token.lastIndex + Number(angle)
@@ -111,21 +145,34 @@ export function rewriteLinks(text: string, note: string, from: string, to: strin
         if (!suffix.exec(body)) continue
         token.lastIndex = suffix.lastIndex
       } else token.lastIndex = after
-      replace(start, body.slice(start, end))
+      links.push({
+        start: header.length + start,
+        raw: body.slice(start, end),
+        image: raw.startsWith('!'),
+        label: ref ? label(match[5]) : undefined,
+      })
     }
   }
-  return header + result + body.slice(last)
+  for (const link of links) {
+    if (link.label && references.delete(link.label)) link.image = true
+  }
+  return links
 }
 
 type Edit = { path: string; next: string; before: string; after: string; version: string }
-export async function linkPlan(folder: Folder, from: string, to: string) {
+export async function linkPlan(
+  folder: Folder,
+  from: string,
+  to: string,
+  imagePath?: (path: string) => string | undefined,
+) {
   const edits: Edit[] = []
   for await (const path of filesIn(folder, true)) {
     if (!isNote(path)) continue
     const data = await folder.read(path)
     if (data.kind !== 'text') continue
     if (!data.content.includes(']') && !data.content.includes('<')) continue
-    const after = rewriteLinks(data.content, path, from, to, folder.insensitive)
+    const after = rewriteLinks(data.content, path, from, to, folder.insensitive, imagePath)
     if (after !== data.content)
       edits.push({
         path,

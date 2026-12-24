@@ -32,7 +32,12 @@ export function imageLink(note: string, target: string) {
   )
 }
 
-async function imageFolder(folder: Folder, note: string, location: AttachmentLocation) {
+export async function imageFolder(
+  folder: Folder,
+  note: string,
+  location: AttachmentLocation,
+  planOnly = false,
+) {
   let dir = location.anchor === 'note' ? parent(note) : ''
   let entries = await folder.list(dir, true)
   for (const part of folderPath(location.path).split('/').filter(Boolean)) {
@@ -41,10 +46,28 @@ async function imageFolder(folder: Folder, note: string, location: AttachmentLoc
       entries.find((e) => base(e.path).toLowerCase() === part.toLowerCase())
     if (existing && !existing.dir) throw new Error('「' + part + '」不是文件夹，请调整附件存放位置。')
     dir = existing?.path ?? join(dir, part)
+    if (!existing && planOnly) {
+      entries = []
+      continue
+    }
     if (!existing) await folder.create(dir, { dir: true })
     entries = await folder.list(dir, true)
   }
   return { dir, entries }
+}
+
+export function imageNames(existing: string[]) {
+  const key = (name: string) => name.normalize().toLowerCase()
+  const taken = new Set(existing.map(key))
+  return (original: string) => {
+    let name = original
+    const dot = name.lastIndexOf('.')
+    for (let n = 1; taken.has(key(name)); n++) {
+      name = original.slice(0, dot) + '-' + n + original.slice(dot)
+    }
+    taken.add(key(name))
+    return name
+  }
 }
 
 export async function storeImage(folder: Folder, note: string, location: AttachmentLocation, file: File) {
@@ -52,12 +75,7 @@ export async function storeImage(folder: Folder, note: string, location: Attachm
     throw new Error('请选择 24 MB 以内的 PNG、JPEG、GIF、BMP、WebP 或 AVIF 图片。')
   const image = (await asDataURL(file)).split(',')[1]
   const { dir, entries } = await imageFolder(folder, note, location)
-  const taken = new Set(entries.map((e) => base(e.path).toLowerCase()))
-  let name = file.name
-  const dot = name.lastIndexOf('.')
-  for (let n = 1; taken.has(name.toLowerCase()); n++) {
-    name = file.name.slice(0, dot) + '-' + n + file.name.slice(dot)
-  }
+  const name = imageNames(entries.map((e) => base(e.path)))(file.name)
   const target = join(dir, name)
   const src = imageLink(note, target)
   await folder.create(target, { image })

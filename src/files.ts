@@ -1,5 +1,6 @@
 import { native as host } from './platform'
 import type { WorkspaceState } from './preferences'
+import type { CopiedNote, NotePlan } from './copyNote'
 export type Entry = { path: string; dir: boolean; link?: boolean; modified?: number; created?: number }
 export type DragPoint = { x: number; y: number }
 export type FileAction = 'trash' | 'move' | 'duplicate' | 'copyPath' | 'copyFile'
@@ -20,12 +21,17 @@ export type Folder = {
   reopen?(path: string): Promise<Folder | null>
   newWindow?(path: string): Promise<void>
   canPaste?(): Promise<boolean>
-  paste?(dir: string, ticket?: string): Promise<string>
+  paste?(
+    dir: string,
+    ticket?: string,
+    plan?: NotePlan | 'noteOnly' | 'cancel',
+  ): Promise<string | CopiedNote | null>
   dragFile?(
     phase: 'over' | 'leave' | 'drop',
     path: string,
     point?: DragPoint,
     version?: string,
+    note?: CopiedNote,
   ): Promise<void>
   forget?(path: string): Promise<string[]>
   list(path: string, hidden: boolean, withDates?: boolean): Promise<Entry[]>
@@ -34,7 +40,14 @@ export type Folder = {
   writeImage(path: string, blob: Blob, version: string, note: string): Promise<string>
   create(path: string, data: { dir?: boolean; text?: string; image?: string }): Promise<void>
   rename?(path: string, name: string, version?: string): Promise<void>
-  manage?(action: FileAction, item: Entry, destination?: string, version?: string): Promise<void>
+  manage?(
+    action: FileAction,
+    item: Entry,
+    destination?: string,
+    version?: string,
+    note?: CopiedNote,
+    plan?: NotePlan,
+  ): Promise<void>
   reveal?(path: string): Promise<void>
 }
 type NativeFolder = {
@@ -165,6 +178,7 @@ function nativeFolder(root: NativeFolder): Folder {
     const value = (await host!.postMessage({ action, path, token: root.token, ...args })) as T
     if (
       !external(path) &&
+      (action !== 'pasteFile' || typeof value === 'string') &&
       ['write', 'writeImage', 'create', 'rename', 'move', 'trash', 'duplicate', 'pasteFile'].includes(action)
     )
       window.dispatchEvent(new Event('znote:edited'))
@@ -178,9 +192,13 @@ function nativeFolder(root: NativeFolder): Folder {
     },
     newWindow: (path) => send('newWindow', path),
     canPaste: () => send('canPaste', ''),
-    paste: (dir, ticket) => send('pasteFile', dir, ticket ? { name: ticket } : {}),
-    dragFile: (name, path, point, version) =>
-      send('fileDrag', path, { name, ...point, ...(version && { version }) }),
+    paste: (dir, ticket, plan) =>
+      send('pasteFile', dir, {
+        ...(ticket && { name: ticket }),
+        ...(typeof plan === 'string' ? { choice: plan } : plan && { plan }),
+      }),
+    dragFile: (name, path, point, version, note) =>
+      send('fileDrag', path, { name, ...point, ...(version && { version }), ...(note && { note }) }),
     forget: (path) => send('forget', path),
     list: (path, hidden) => send('list', path, { hidden }),
     read: (path) => send('read', path),
@@ -193,11 +211,13 @@ function nativeFolder(root: NativeFolder): Folder {
     },
     create: (path, data) => send('create', path, data),
     rename: (path, name, version) => send('rename', path, { name, ...(version && { version }) }),
-    manage: (action, item, destination, version) =>
+    manage: (action, item, destination, version, note, plan) =>
       send(action, item.path, {
         dir: item.dir,
         ...(destination && { destination }),
         ...(version && { version }),
+        ...(note && { note }),
+        ...(plan && { plan }),
       }),
     reveal: (path) => send('reveal', path),
   }

@@ -252,6 +252,7 @@ internal sealed class MainWindow : Form
             ticket = Guid.NewGuid().ToString("N");
             target.drop = (ticket, file);
             dragTarget = null;
+            if (file.Note != null) target.BringForward();
         }
         target.Send("fileDrag", new { x = (double)local.X / target.web.ClientSize.Width,
             y = (double)local.Y / target.web.ClientSize.Height, ticket });
@@ -484,7 +485,7 @@ internal sealed class MainWindow : Form
             if (message.Action == "canPaste") return clipboard?.Sequence == GetClipboardSequenceNumber();
             if (message.Action is "copyFile" or "fileDrag")
             {
-                var file = new Folder.FileCopy(folder, message.Path, message.Version);
+                var file = new Folder.FileCopy(folder, message.Path, message.Version, message.Note);
                 if (message.Action == "fileDrag") DragFile(message, file);
                 else
                 {
@@ -496,17 +497,20 @@ internal sealed class MainWindow : Form
             }
             if (message.Action == "pasteFile")
             {
-                Folder.FileCopy from;
+                Folder.FileCopy transferFile;
                 if (message.Name != null)
                 {
                     if (drop is not { } transfer || transfer.Ticket != message.Name)
                         throw new IOException("请重新拖动文件。");
-                    drop = null;
-                    from = transfer.File;
+                    transferFile = transfer.File;
+                    if (message.Choice == "cancel") { drop = null; return null; }
+                    if (message.Choice == "noteOnly") transferFile = transferFile with { Note = null };
                 }
-                else if (clipboard is { } saved && saved.Sequence == GetClipboardSequenceNumber()) from = saved.File;
+                else if (clipboard is { } saved && saved.Sequence == GetClipboardSequenceNumber()) transferFile = saved.File;
                 else throw new IOException("请先在 Znote 中复制文件。");
-                return await Task.Run(() => folder.Paste(from, message.Path));
+                if (transferFile.Note != null && message.Plan == null) return transferFile.Note;
+                if (message.Name != null) drop = null;
+                return await Task.Run(() => folder.Paste(transferFile, message.Path, message.Plan));
             }
             if (message.Action == "copyImage" && message.Image != null)
             {
@@ -927,6 +931,38 @@ internal sealed class MainWindow : Form
                 || !File.ReadAllBytes(destination.Resolve("京都秋色.jpg")).SequenceEqual(bytes)
                 || !File.ReadAllBytes(destination.Resolve("京都秋色 副本.jpg")).SequenceEqual(bytes))
                 throw new IOException("跨窗口复制失败。");
+            const string name = "图文.md";
+            var parts = new[] { "![原图](", ")\n\n<img width=\"210\" src=\"", "\" alt=\"缩略图\">" };
+            var raw = string.Join(image, parts);
+            File.WriteAllText(source.Resolve(name, true), raw);
+            var doc = (Document)source.Perform(new(0, "read", name, source.Token));
+            var note = new CopiedNote("photos", name, [image], parts, [0, 0]);
+            Directory.CreateDirectory(destination.Resolve("assets", true));
+            File.WriteAllText(destination.Resolve("assets/京都秋色.jpg", true), "保留");
+            other.drop = ("image-note", new Folder.FileCopy(source, name, doc.Version, note));
+            other.Send("fileDrag", new { x = 0.8, y = 0.5, ticket = "image-note" });
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(80);
+                var shown = await other.web.CoreWebView2.ExecuteScriptAsync("""
+                    (() => {
+                        const confirm = document.querySelector('dialog[open] .primary');
+                        if (confirm) { confirm.click(); return false; }
+                        if (document.querySelectorAll('.paper img[alt][src]').length < 2) {
+                            document.querySelector('.root-files .file[title="图文.md"]:not([aria-current])')?.click();
+                            return false;
+                        }
+                        return [...document.querySelectorAll('.paper img[alt][src]')].filter(el=>el.naturalWidth>0).length===2;
+                    })()
+                    """);
+                if (shown == "true") break;
+                if (i == 99) throw new IOException("跨窗口复制后未能显示笔记中的两处图片。");
+            }
+            if (other.drop != null || File.ReadAllText(source.Resolve(name)) != raw
+                || File.ReadAllText(destination.Resolve(name)) != string.Join("assets/京都秋色-1.jpg", parts)
+                || File.ReadAllText(destination.Resolve("assets/京都秋色.jpg")) != "保留"
+                || !File.ReadAllBytes(destination.Resolve("assets/京都秋色-1.jpg")).SequenceEqual(bytes))
+                throw new IOException("笔记副本中的附件、路径或原文不正确。");
         }
         finally
         {

@@ -144,6 +144,32 @@ static void TestUpdates(string data)
     Check(File.ReadAllText(target) == "original", "Incomplete rollback.");
 }
 
+static void TestNoteCopy(Folder folder, Folder other)
+{
+    const string path = "原文.md";
+    const string original = "![](a.png)\r\n![](b.png)\n";
+    File.WriteAllText(folder.Resolve(path, true), original);
+    foreach (var name in new[] { "a.png", "b.png" }) File.WriteAllText(folder.Resolve(name, true), name);
+    var read = (Document)folder.Perform(new(0, "read", path, folder.Token));
+    var note = new CopiedNote("copy", path, ["a.png", "b.png"], [], []);
+    var copy = new Folder.FileCopy(folder, path, read.Version, note);
+    var plan = new NotePlan("copy", "资料/图", ["1.png", "2.png"], "![](资料/图/1.png)\r\n![](资料/图/2.png)\n");
+    Reject(() => other.Paste(copy, "", plan with { Id = "old" }));
+    Reject(() => other.Paste(copy, "", plan with { Directory = ".." }));
+    Reject(() => other.Paste(copy, "", plan with { Names = ["1.png", "1.png"] }));
+    Check(!Directory.Exists(Path.Combine(other.Root, "资料")) && !File.Exists(Path.Combine(other.Root, path)),
+        "Partial copy remained on disk.");
+    var written = other.Paste(copy, "", plan);
+    Check(File.ReadAllText(other.Resolve(written)) == plan.Text, "Copied note was reformatted.");
+    Reject(() => other.Paste(copy, "", plan with { Names = ["3.png", "1.png"] }));
+    Check(File.ReadAllText(other.Resolve("资料/图/1.png")) == "a.png"
+        && !File.Exists(Path.Combine(other.Root, "资料", "图", "3.png")), "Rollback touched another file.");
+    File.Delete(folder.Resolve("b.png"));
+    Reject(() => other.Paste(copy, "", plan with { Directory = "新" }));
+    Check(File.ReadAllText(copy.Source()) == original, "Changed the original.");
+    Console.WriteLine("PASS: Windows note and image copies, duplicate names, missing sources, rollback.");
+}
+
 static void TestFileActions(Folder folder)
 {
     object Send(Request request) => folder.Perform(request with { Token = folder.Token });
@@ -152,6 +178,7 @@ static void TestFileActions(Folder folder)
     Check(File.ReadAllBytes(folder.Resolve(copy)).SequenceEqual(new byte[] {0, 255, 9}), "Binary copy changed.");
     var transfer = new Folder.FileCopy(folder, "unknown.bin");
     var other = new Folder(folder.Resolve("工作"));
+    TestNoteCopy(folder, other);
     foreach (var expected in new[] { "unknown.bin", "unknown 副本.bin", "unknown 副本 2.bin" })
     {
         var result = other.Paste(transfer, "");

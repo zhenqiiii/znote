@@ -1335,15 +1335,20 @@ async function desktop(t, automatic = false) {
       }
       if (action === 'forget') return (workspaces = workspaces.filter((p) => p !== path))
       if (action === 'list') return window.entries?.[path] ?? [{ path: '笔记.md', dir: false }]
-      if (action === 'read') return { kind: 'text', content: '# 研究计划\n', version: '1', size: 15 }
+      if (action === 'read')
+        return { kind: 'text', content: window.testNotes?.[path] ?? '# 研究计划\n', version: '1', size: 15 }
       if (action === 'copyPath') return true
       if (action === 'newWindow' || action === 'fileDrag') return true
       if (action === 'copyFile') {
         window.copied = path
+        window.noteCopy = req.note
         return true
       }
       if (action === 'canPaste') return !!window.copied
       if (action === 'pasteFile') {
+        if (req.choice === 'cancel') return null
+        if (window.noteCopy && !req.plan && !req.choice) return window.noteCopy
+        if (window.holdCopy) await new Promise((r) => (window.finishCopy = r))
         const file = req.name ? '来自另一窗口.md' : window.copied.split('/').pop()
         const result = (path ? path + '/' : '') + file
         window.entries[path].push({ path: result, dir: false })
@@ -3377,6 +3382,42 @@ test('sidebar file clipboard saves first, supports the root and folders, and nev
   assert.equal((await calls('copyFile')).length, 3)
 })
 
+test('sidebar paste and duplicate bundle images without rewriting the source note', async (t) => {
+  const { page, file, right, choose, calls } = await fileMenu(t)
+  const input = '![](../插图.png "示意图")\n\n<img src="../插图.png" width="240">'
+  await page.evaluate((text) => {
+    window.testNotes = { '资料/文献.md': text }
+    window.entries[''].push({ path: 'assets', dir: true })
+    window.entries.assets = [{ path: 'assets/插图.png', dir: false }]
+    window.transfers = 0
+    addEventListener('znote:edited', () => window.transfers++)
+  }, input)
+  await file('资料').click()
+  await right('资料/文献.md')
+  await choose('复制文件')
+  await page.locator('.section-title[data-drop-dir]').click({ button: 'right' })
+  await choose('粘贴文件')
+  await file('文献.md').waitFor()
+  const [source] = await calls('copyFile')
+  assert.deepEqual(source.note.images, ['插图.png'])
+  const [prepare, commit] = await calls('pasteFile')
+  assert.equal(prepare.plan, undefined)
+  assert.deepEqual(commit.plan, {
+    id: source.note.id,
+    directory: 'assets',
+    names: ['插图-1.png'],
+    text: input.replaceAll('../插图.png', 'assets/插图-1.png'),
+  })
+  assert.equal(await page.evaluate(() => window.transfers), 1)
+  await right('资料/文献.md')
+  await choose('创建副本')
+  await file('资料/文献 副本.md').waitFor()
+  const [duplicate] = await calls('duplicate')
+  assert.equal(duplicate.plan.text, input.replaceAll('../插图.png', 'assets/插图.png'))
+  assert.equal(duplicate.plan.directory, '资料/assets')
+  assert.equal((await calls('write')).length, 0)
+})
+
 test('cross-window drag copies only on drop and always targets the hovered folder', async (t) => {
   const { page, file, calls } = await fileMenu(t)
   const start = await file('笔记.md').boundingBox()
@@ -3404,4 +3445,104 @@ test('cross-window drag copies only on drop and always targets the hovered folde
   await file('资料库/来自另一窗口.md').waitFor()
   assert.equal((await calls('pasteFile'))[0].name, 'one-use')
   assert.equal(await page.locator('[data-copy-active]').count(), 0)
+})
+
+test('cross-window note drop offers cancel, note-only and images, without blocking typing or scrolling during copy', async (t) => {
+  const { page, file, button, calls } = await fileMenu(t)
+  await page.evaluate(() => {
+    window.noteCopy = {
+      id: 'drop',
+      name: '外部.md',
+      images: ['a.png'],
+      parts: ['![](', ') ![](', ')'],
+      order: [0, 0],
+    }
+  })
+  const drop = async (ticket) => {
+    await file('资料库').evaluate((el, ticket) => {
+      const r = el.getBoundingClientRect()
+      window.dispatchEvent(
+        new CustomEvent('znote:fileDrag', {
+          detail: { x: (r.x + 10) / innerWidth, y: (r.y + 9) / innerHeight, ticket },
+        }),
+      )
+    }, ticket)
+    await page.getByRole('dialog', { name: '同时复制图片？' }).waitFor()
+    assert.match(await page.locator('dialog').innerText(), /1 张本地图片/)
+  }
+  await drop('cancel')
+  await page.keyboard.press('Escape')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal((await calls('pasteFile')).at(-1).choice, 'cancel')
+  assert.equal(await file('资料库/来自另一窗口.md').count(), 0)
+  await drop('just-note')
+  await button('仅复制笔记').click()
+  await file('资料库/来自另一窗口.md').waitFor()
+  assert.equal((await calls('pasteFile')).at(-1).choice, 'noteOnly')
+  await page.evaluate(() => {
+    window.holdCopy = true
+    window.entries.资料库 = []
+  })
+  await drop('with-images')
+  await button('同时复制图片').click()
+  await page.waitForFunction(() => !!window.finishCopy)
+  assert.equal((await calls('pasteFile')).at(-1).plan.text, '![](assets/a.png) ![](assets/a.png)')
+  assert.equal(await page.locator('.busy').count(), 0)
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('复制中输入')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('滚动段落\n'.repeat(100))
+  const area = page.locator('.area.rich')
+  await area.evaluate((el) => (el.scrollTop = 0))
+  await area.hover()
+  await page.mouse.wheel(0, 280)
+  await page.waitForFunction(() => document.querySelector('.area.rich').scrollTop > 0)
+  assert.match(await page.locator('.ProseMirror').innerText(), /复制中输入/)
+  await page.evaluate(() => window.finishCopy())
+  await page.locator('.toast', { hasText: '包含 1 张图片' }).waitFor()
+})
+
+test('drag inside the workspace lets images stay put with rebased links, or cancels with no disk writes', async (t) => {
+  const { page, file, button, calls } = await fileMenu(t)
+  await page.evaluate(() => (window.testNotes = { '资料/文献.md': '# 复习\n\n![](../插图.png)\n' }))
+  await file('资料').click()
+  const root = page.locator('.section-title[data-drop-dir]')
+  await file('资料/文献.md').dragTo(root)
+  await button('取消').click()
+  assert.equal((await calls('move')).length, 0)
+  await file('资料/文献.md').dragTo(root)
+  await button('仅移动笔记').click()
+  await file('文献.md').waitFor()
+  assert.equal((await calls('move')).length, 1)
+  assert.equal((await calls('write'))[0].text, '# 复习\n\n![](插图.png)\n')
+  await file('插图.png').waitFor()
+})
+
+test('moving shared images waits for link approval and handles destination collisions', async (t) => {
+  const { page, file, button, calls } = await fileMenu(t)
+  await page.evaluate(() => {
+    window.testNotes = {
+      '资料/文献.md': '![](../插图.png)',
+      '笔记 副本.md': '<img src="插图.png" width="140">',
+    }
+    window.entries.资料库 = [{ path: '资料库/assets', dir: true }]
+    window.entries['资料库/assets'] = [{ path: '资料库/assets/插图.png', dir: false }]
+  })
+  await file('资料').click()
+  await file('资料/文献.md').dragTo(file('资料库'))
+  await button('同时移动图片').click()
+  await page.getByRole('dialog', { name: '同时更新其他笔记中的链接？' }).waitFor()
+  assert.match(await page.locator('dialog').innerText(), /笔记 副本.md/)
+  assert.equal((await calls('move')).length, 0)
+  await button('继续并更新链接').click()
+  await file('资料库/文献.md').waitFor()
+  assert.deepEqual(
+    (await calls('move')).map((r) => r.destination),
+    ['资料库/assets/插图-1.png', '资料库/文献.md'],
+  )
+  assert.deepEqual(Object.fromEntries((await calls('write')).map((r) => [r.path, r.text])), {
+    '资料库/文献.md': '![](assets/插图-1.png)',
+    '笔记 副本.md': '<img src="资料库/assets/插图-1.png" width="140">',
+  })
 })

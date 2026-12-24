@@ -9,7 +9,11 @@ internal sealed record Request(int Id, string Action, string Path = "", string? 
     string? Version = null, string? Text = null, string? Image = null, string? Name = null,
     bool Dir = false, bool Hidden = false, string? Url = null, bool Saved = false, bool? Enabled = null,
     Settings? Prefs = null, WorkspaceState[]? States = null, WorkspaceState? State = null,
-    string? Destination = null, System.Text.Json.JsonElement? Sync = null, double X = 0, double Y = 0);
+    string? Destination = null, System.Text.Json.JsonElement? Sync = null, double X = 0, double Y = 0,
+    CopiedNote? Note = null, NotePlan? Plan = null, string? Choice = null);
+
+internal sealed record CopiedNote(string Id, string Name, string[] Images, string[] Parts, int[] Order);
+internal sealed record NotePlan(string Id, string Directory, string[] Names, string Text);
 
 internal sealed record Entry(string Path, bool Dir, long Modified, long Created, bool Link = false);
 internal sealed record Document(string Kind, long Size, string? Content = null, string? Version = null);
@@ -172,12 +176,12 @@ internal sealed class Folder
         return file;
     }
 
-    public sealed record FileCopy(Folder Folder, string Path, string? Version = null)
+    public sealed record FileCopy(Folder Folder, string Path, string? Version = null, CopiedNote? Note = null)
     {
         public string Source() => Folder.ExistingItem(new(0, "copyFile", Path, Version: Version));
     }
 
-    public string Paste(FileCopy file, string directory)
+    public string Paste(FileCopy file, string directory, NotePlan? plan = null)
     {
         var source = file.Source();
         var dir = Resolve(directory);
@@ -191,8 +195,102 @@ internal sealed class Folder
         for (int n = 1; taken.Contains(candidate); ++n)
             candidate = stem + (n == 1 ? " 副本" : " 副本 " + n) + suffix;
         var path = directory == "" ? candidate : directory + "/" + candidate;
-        File.Copy(source, Resolve(path, true));
+        if (file.Note != null || plan != null) WriteNoteCopy(file, path, plan);
+        else File.Copy(source, Resolve(path, true));
         return path;
+    }
+
+    private void WriteNoteCopy(FileCopy file, string destination, NotePlan? plan)
+    {
+        if (file.Note is not { } note || plan == null || note.Id != plan.Id || file.Version == null ||
+            note.Images.Length == 0 || note.Images.Length != plan.Names.Length ||
+            Path.GetExtension(destination).ToLowerInvariant() is not (".md" or ".markdown" or ".mdown"))
+            throw new IOException("复制内容已改变，请重新复制。");
+        var text = Encode(plan.Text);
+        _ = Resolve(destination, true);
+        string Image(string path)
+        {
+            try
+            {
+                if (!IsImage(path)) throw new IOException();
+                return file.Folder.ExistingItem(new(0, "copyFile", path));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { throw new IOException($"无法读取图片「{path}」，请检查路径后重新复制。", e); }
+        }
+        foreach (var path in note.Images) Image(path);
+        var created = new Stack<(string Path, string Version)>();
+        var directories = new Stack<string>();
+        try
+        {
+            var dir = "";
+            if (plan.Directory != "")
+            {
+                foreach (var part in plan.Directory.Split('/'))
+                {
+                    CheckName(part);
+                    dir = dir == "" ? part : dir + "/" + part;
+                    try { _ = Resolve(dir); }
+                    catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                    {
+                        Directory.CreateDirectory(Resolve(dir, true));
+                        directories.Push(dir);
+                    }
+                    if (!Directory.Exists(Resolve(dir))) throw new IOException("请检查附件存放位置。");
+                }
+            }
+            // The destination can choose names, never additional source paths.
+            for (var i = 0; i < note.Images.Length; ++i)
+            {
+                var source = Image(note.Images[i]);
+                var name = plan.Names[i];
+                CheckName(name);
+                if (Path.GetExtension(name) != Path.GetExtension(source)) throw new IOException("图片名称无效。");
+                var target = dir == "" ? name : dir + "/" + name;
+                using var input = File.OpenRead(source);
+                var version = Convert.ToBase64String(SHA256.HashData(input));
+                input.Position = 0;
+                WriteCopy(Resolve(target, true), input);
+                created.Push((target, version));
+            }
+            _ = file.Source();
+            using var content = new MemoryStream(text);
+            WriteCopy(Resolve(destination, true), content);
+        }
+        catch
+        {
+            foreach (var (path, version) in created)
+            {
+                try
+                {
+                    var target = Resolve(path);
+                    using var input = File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    if (Convert.ToBase64String(SHA256.HashData(input)) == version) File.Delete(target);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            foreach (var dir in directories)
+            {
+                try { Directory.Delete(Resolve(dir), false); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            throw;
+        }
+    }
+
+    private static void WriteCopy(string path, Stream input)
+    {
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, ".znote-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+                output.Flush(true);
+            }
+            File.Move(temp, path);
+        }
+        finally { File.Delete(temp); }
     }
 
     public object Perform(Request request)
@@ -230,7 +328,10 @@ internal sealed class Folder
                 RecycleBin.Send(ExistingItem(request));
                 return true;
             case "duplicate" when !request.Dir && request.Destination != null:
-                File.Copy(ExistingItem(request), Resolve(request.Destination, true));
+                var original = ExistingItem(request);
+                if (request.Note != null || request.Plan != null)
+                    WriteNoteCopy(new(this, path, request.Version, request.Note), request.Destination, request.Plan);
+                else File.Copy(original, Resolve(request.Destination, true));
                 return true;
             case "move" when request.Destination != null:
                 var from = ExistingItem(request);
