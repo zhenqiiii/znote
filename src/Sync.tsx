@@ -227,21 +227,31 @@ export function SyncDialog({ sync: s, name }: { sync: WorkspaceSync; name: strin
             }}
           >
             <fieldset disabled={s.busy}>
-              <label>
-                GitHub 仓库地址
-                <input
-                  aria-label="GitHub 仓库地址"
-                  autoComplete="off"
-                  placeholder="https://github.com/用户名/笔记仓库.git"
-                  value={draft.url}
-                  readOnly={s.enabled}
-                  required
-                  onChange={(e) => {
-                    draft.url = e.target.value
-                    draw()
-                  }}
-                />
-              </label>
+              <div className="sync-address">
+                <label htmlFor="sync-url">GitHub 仓库地址</label>
+                {s.enabled && (
+                  <button
+                    type="button"
+                    title="验证后切换这台电脑的连接方式，仓库和分支不变"
+                    onClick={() => void s.switchProtocol()}
+                  >
+                    {draft.url.startsWith('https://') ? '切换到 SSH' : '切换到 HTTPS'}
+                  </button>
+                )}
+              </div>
+              <input
+                id="sync-url"
+                aria-label="GitHub 仓库地址"
+                autoComplete="off"
+                placeholder="https://github.com/用户名/笔记仓库.git"
+                value={draft.url}
+                readOnly={s.enabled}
+                required
+                onChange={(e) => {
+                  draft.url = e.target.value
+                  draw()
+                }}
+              />
               {!s.enabled && <p>推荐私有仓库。支持 HTTPS 和 SSH，请勿填写密码或令牌。</p>}
               <div className="sync-row">
                 <label>

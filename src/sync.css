@@ -15,6 +15,16 @@ dialog:has(.sync-diff) {
 .sync-form input[readonly] {
   color: var(--muted);
 }
+.sync-address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sync-address button {
+  padding: 2px 5px;
+  font: inherit;
+  color: var(--accent);
+}
 .sync-form select {
   display: block;
   width: 100%;

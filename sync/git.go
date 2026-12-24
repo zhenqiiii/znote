@@ -90,7 +90,7 @@ func (e *engine) invoke(input []byte, sink io.Writer, extra []string, args ...st
 	if e.transport != nil {
 		// Tests use bare repositories and a loopback HTTP server.
 		protocols = "file:http"
-		cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(e.dir, "test.gitconfig"))
 	}
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+protocols,
 		"GIT_AUTHOR_NAME="+author, "GIT_COMMITTER_NAME="+author, "GIT_AUTHOR_EMAIL=znote@localhost", "GIT_COMMITTER_EMAIL=znote@localhost",

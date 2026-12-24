@@ -1286,6 +1286,17 @@ async function desktop(t, automatic = false) {
           status.head = 'local'
         }
         if (q.op === 'settings') status.config = q.config
+        if (q.op === 'protocol') {
+          if (!q.manual || q.config.url !== status.config.url) throw Error('连接已改变')
+          if (window.failProtocol) return { error: 'GitHub 没有接受本机的 SSH 密钥。' }
+          const url = status.config.url
+          status.config = {
+            ...status.config,
+            url: url.startsWith('https://')
+              ? url.replace('https://github.com/', 'git@github.com:')
+              : url.replace('git@github.com:', 'https://github.com/'),
+          }
+        }
         if (q.op === 'disconnect') return (window.syncState = {})
         if (q.op === 'checkpoint' && !window.diskUnchanged) status.head = 'next'
         if (q.op === 'push') {
@@ -3030,6 +3041,37 @@ test('GitHub first upload failure keeps the connection, shows the reason and let
   await page.getByRole('button', { name: /GitHub 同步 · 已同步/ }).waitFor()
   assert.equal((await calls()).filter((c) => c === 'preview').length, 1)
   assert.equal((await calls()).filter((c) => c === 'push').length, 2)
+})
+test('GitHub transport switch keeps the same notes and leaves retry to the user', async (t) => {
+  const { page, by, calls } = await syncUI(t)
+  await page.evaluate(() => {
+    window.uploadFailure = '上传失败（HTTP 401）。这次上传请求未通过身份验证。'
+    window.failProtocol = true
+  })
+  const address = page.getByLabel('GitHub 仓库地址')
+  await page.locator('.vault-btn').click()
+  await by('同步设置').click()
+  assert.equal(await by('切换到 SSH').count(), 0)
+  await address.fill('https://github.com/example/notes.git')
+  await by('预览同步').click()
+  await by('确认连接并同步').click()
+  await page.getByText(/HTTP 401/).waitFor()
+  await page.getByLabel('停止编辑后').selectOption('10')
+  await by('切换到 SSH').click()
+  await page.getByText(/没有接受本机的 SSH 密钥/).waitFor()
+  assert.equal(await address.inputValue(), 'https://github.com/example/notes.git')
+  await page.evaluate(() => (window.failProtocol = false))
+  await by('切换到 SSH').click()
+  await by('切换到 HTTPS').waitFor()
+  assert.equal(await address.inputValue(), 'git@github.com:example/notes.git')
+  assert.equal(await page.getByLabel('同步分支').inputValue(), 'main')
+  assert.equal(await page.getByLabel('停止编辑后').inputValue(), '10')
+  assert.equal(await page.locator('dialog [role=alert]').count(), 0)
+  assert.deepEqual((await calls()).slice(-3), ['push', 'protocol', 'protocol'])
+  await page.evaluate(() => (window.uploadFailure = ''))
+  await by('立即同步').click()
+  await page.getByRole('button', { name: /GitHub 同步 · 已同步/ }).waitFor()
+  assert.deepEqual((await calls()).slice(-3), ['plan', 'apply', 'push'])
 })
 test('GitHub conflict choices stay local until reviewed and offline retries wait for connectivity', async (t) => {
   const { page, by, calls, indicator, connect } = await syncUI(t)

@@ -204,6 +204,34 @@ func (e *engine) push(c config, leaving bool) error {
 	return e.record("同步完成")
 }
 
+// Switch only the transport for this device. Keep the repository's origin
+// untouched and leave downloads and uploads to the normal sync flow.
+func (e *engine) switchProtocol(c config, req request) error {
+	if !req.Manual || req.Config.URL != c.URL || req.Config.Branch != c.Branch {
+		return errors.New("请重新打开同步设置后再切换。")
+	}
+	if _, err := e.check(c, false); err != nil {
+		return err
+	}
+	const https, ssh = "https://github.com/", "git@github.com:"
+	protocol := "SSH"
+	if path, ok := strings.CutPrefix(c.URL, https); ok {
+		c.URL = ssh + path
+	} else {
+		protocol = "HTTPS"
+		c.URL = https + strings.TrimPrefix(c.URL, ssh)
+	}
+	tip, err := e.remoteTip(c)
+	if err != nil {
+		return e.recordFailure(err)
+	}
+	if tip == "" && e.state.Remote != "" {
+		return errors.New("远端分支已删除，未切换连接方式。")
+	}
+	e.state.Config = &c
+	return e.record("已切换到 " + protocol)
+}
+
 func (e *engine) execute(req request, result *response) error {
 	if !filepath.IsAbs(e.root) || !filepath.IsAbs(e.dir) {
 		return errors.New("请重新打开笔记空间。")
@@ -288,6 +316,8 @@ func (e *engine) execute(req request, result *response) error {
 		return errors.New("自动同步已暂停。")
 	}
 	switch req.Op {
+	case "protocol":
+		return e.switchProtocol(c, req)
 	case "checkpoint", "leave":
 		if err = e.checkpoint(c); err != nil {
 			return err

@@ -366,6 +366,12 @@ export class WorkspaceSync {
       this.mode = undefined
     })
   }
+  async switchProtocol() {
+    await this.job(async () => {
+      const { config } = await this.send('protocol', { manual: true, config: this.state.config })
+      if (config) this.draft.url = config.url
+    })
+  }
   async disconnect() {
     await this.job(async () => {
       await this.send('disconnect')
