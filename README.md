@@ -31,12 +31,12 @@
 
 ## 下载并安装
 
-根据你的操作系统下载 Znote v0.5.3 安装包。如需查看历史版本或 `SHA256SUMS.txt` 校验文件，见 [发布记录](https://github.com/zhenqiiii/znote/releases)。
+根据你的操作系统下载 Znote v0.5.4 安装包。如需查看历史版本或 `SHA256SUMS.txt` 校验文件，见 [发布记录](https://github.com/zhenqiiii/znote/releases)。
 
 | 系统要求 | 下载包 | 安装与启动方式 |
 | --- | --- | --- |
-| macOS 14 及以上（Apple 芯片 / Intel 芯片） | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.5.3/Znote-v0.5.3-macOS-universal.zip) | 解压后将 `Znote.app` 拖到 **应用程序** 文件夹中打开。 |
-| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.5.3/Znote-v0.5.3-Windows-x64.exe) | 放入自己拥有写入权限的固定文件夹后双击运行。如果提示缺少 WebView2，先安装 [微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+| macOS 14 及以上（Apple 芯片 / Intel 芯片） | [Mac 通用版（ZIP）](https://github.com/zhenqiiii/znote/releases/download/v0.5.4/Znote-v0.5.4-macOS-universal.zip) | 解压后将 `Znote.app` 拖到 **应用程序** 文件夹中打开。 |
+| Windows x64 | [Windows 版（EXE）](https://github.com/zhenqiiii/znote/releases/download/v0.5.4/Znote-v0.5.4-Windows-x64.exe) | 放入自己拥有写入权限的固定文件夹后双击运行。如果提示缺少 WebView2，先安装 [微软 WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
 
 > [!NOTE]
 > 安装包未使用开发者证书签名，也未经过 Apple 公证。首次打开时，系统可能提示无法验证开发者身份。
