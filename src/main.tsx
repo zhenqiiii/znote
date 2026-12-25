@@ -15,6 +15,7 @@ import {
   FileDown,
   Printer,
   Search,
+  Settings2,
   FolderOpen,
   ListTree,
   PanelLeft,
@@ -57,7 +58,7 @@ import { useImageMenu } from './ImageMenu'
 import { FileIcon, Sidebar } from './Sidebar'
 import { Menu, Modal, Tool } from './ui'
 import { useUpdates } from './Updates'
-import { useWorkspaceNames } from './Workspaces'
+import { useWorkspaceNames, WorkspaceMenu } from './Workspaces'
 import { defaultLocation } from './attachments'
 import { SettingsPage, type SettingsSection } from './Settings'
 import { useAppearance } from './Appearance'
@@ -84,6 +85,7 @@ function App() {
   const appearance = useAppearance()
   const updates = useUpdates()
   const [folder, setFolder] = useState<Folder>()
+  const [spaceMenu, showSpaceMenu] = useState(false)
   const names = useWorkspaceNames()
   const rootName = folder ? names.label(folder) : ''
   const [attachments, setAttachments] = useState(defaultLocation)
@@ -139,7 +141,7 @@ function App() {
   const [cloning, setCloning] = useState(false)
   const sync = useMemo(
     () =>
-      session && native && !session.root.sample
+      session && native && !session.root.sample && !session.root.blank
         ? new WorkspaceSync(session, lock, redraw, refreshTree, notify)
         : undefined,
     [session],
@@ -238,6 +240,7 @@ function App() {
           : await openFolder(action)
       if (!root) return
       const next = new Session(root, redraw, (file) => markSaved({ dir: parent(file) }))
+      showSpaceMenu(false)
       setCloning(false)
       const opened = (root.opened ?? []).map((p) => localPath(root, p))
       const state = workspaceState(root)
@@ -291,6 +294,7 @@ function App() {
   }, [])
 
   const ask = (type: Action['type'], dest = dir || parent(path), p?: string) => {
+    if (folder?.blank && type !== 'discard') return notify('请先打开文件夹，选择笔记的保存位置。')
     if (type === 'file') return void createNote(external(dest) ? '' : dest)
     invalid('')
     dialog({ type, dir: dest, path: p })
@@ -627,6 +631,7 @@ function App() {
         return
       }
       if (modal || lock.current || document.querySelector('dialog[open]')) return
+      if (key === 'N') return void newWindow()
       if (key === ',') return openSettings('files')
       if (settings && !isZoomKey(key)) {
         if (key === 's')
@@ -648,6 +653,7 @@ function App() {
       }
       if (key === 's') void save()
       if (key === 'p' || key === 'F') {
+        if (folder?.blank) return notify('请先打开笔记空间，再搜索文件。')
         setFull(key === 'F')
         collapse(false)
         requestAnimationFrame(() => {
@@ -666,7 +672,7 @@ function App() {
         return
       }
       if ((!e.metaKey && !e.ctrlKey) || e.isComposing || e.altKey) return
-      let key = e.key
+      let key = e.key === 'N' && !e.shiftKey ? 'n' : e.key
       if (
         key === 'Tab' ||
         key === 'PageUp' ||
@@ -676,15 +682,19 @@ function App() {
         key =
           key === 'PageUp' || key === '{' || key === '[' || (key === 'Tab' && e.shiftKey) ? 'prev' : 'next'
       else if (e.shiftKey && key.toLowerCase() === 'f') key = 'F'
+      else if (e.shiftKey && key.toLowerCase() === 'n') {
+        if (!folder?.newWindow) return
+        key = 'N'
+      }
       if (
         !isZoomKey(e.key) &&
-        !['F', 'prev', 'next'].includes(key) &&
+        !['F', 'N', 'prev', 'next'].includes(key) &&
         (e.shiftKey || !['n', 't', 'w', 'f', 'p', 's', 'o', '[', ']', ','].includes(key))
       )
         return
       e.stopPropagation()
       e.preventDefault()
-      command(key)
+      if (key !== 'N' || !e.repeat) command(key)
     }
     const close = async () => {
       if (images.editing || !begin()) return false
@@ -746,7 +756,15 @@ function App() {
     : modal?.type === 'copy'
       ? activeName.replace(/(\.[^.]+)?$/, ' 副本$1')
       : ''
-  const hide = collapsed || !folder || !!settings
+  const hide = collapsed || !folder || !!folder.blank || !!settings
+  const spaces = {
+    names,
+    pick: (sample?: boolean) => activate(sample ? 'sample' : 'pick'),
+    newWindow: folder?.newWindow ? newWindow : undefined,
+    clone: native && folder?.token ? () => setCloning(true) : undefined,
+    reopen: (path: string) => activate('workspace', path),
+    forget,
+  }
   return (
     <div
       className={'app' + (macHost ? ' mac' : '') + (hide ? ' collapsed' : '')}
@@ -754,10 +772,10 @@ function App() {
       style={{ '--sidebar': width + 'px' } as React.CSSProperties}
       aria-busy={busy}
     >
-      {folder && (
+      {folder && !folder.blank && (
         <Sidebar
           key={folder.id}
-          names={names}
+          {...spaces}
           folder={folder}
           full={full}
           setFull={setFull}
@@ -771,14 +789,9 @@ function App() {
           selectDir={selectDir}
           open={navigate}
           split={(p, side) => navigate(p, undefined, false, undefined, side)}
-          pick={(sample) => activate(sample ? 'sample' : 'pick')}
-          newWindow={folder.newWindow ? newWindow : undefined}
           drop={copyFile}
           paste={pasteFile}
           sync={sync ? () => sync.open() : undefined}
-          clone={native && folder.token ? () => setCloning(true) : undefined}
-          reopen={(path) => activate('workspace', path)}
-          forget={forget}
           openSettings={() => openSettings('files')}
           showUpdate={updates.ready ? () => openSettings('updates') : undefined}
           collapsed={hide}
@@ -818,21 +831,35 @@ function App() {
       {/* Keep the editor mounted so returning from settings preserves history and position. */}
       <main hidden={!!settings} inert={!!settings} onContextMenuCapture={images.context}>
         <div className="top" data-drag>
-          {hide && folder && <Tool label="展开侧边栏" icon={PanelLeft} onClick={() => collapse(false)} />}
-          <Tool
-            icon={ArrowLeft}
-            label={'后退 (' + shortcut('[') + ')'}
-            disabled={history.index <= 0}
-            onClick={() => navigate(history.paths[history.index - 1], history.index - 1)}
-          />
-          <Tool
-            icon={ArrowRight}
-            label={'前进 (' + shortcut(']') + ')'}
-            disabled={history.index + 1 >= history.paths.length}
-            onClick={() => navigate(history.paths[history.index + 1], history.index + 1)}
-          />
+          {folder?.blank ? (
+            <WorkspaceMenu
+              {...spaces}
+              folder={folder}
+              open={spaceMenu}
+              toggle={() => showSpaceMenu(!spaceMenu)}
+              close={() => showSpaceMenu(false)}
+            />
+          ) : (
+            hide && folder && <Tool label="展开侧边栏" icon={PanelLeft} onClick={() => collapse(false)} />
+          )}
+          {(!folder?.blank || history.paths.length > 0) && (
+            <>
+              <Tool
+                icon={ArrowLeft}
+                label={'后退 (' + shortcut('[') + ')'}
+                disabled={history.index <= 0}
+                onClick={() => navigate(history.paths[history.index - 1], history.index - 1)}
+              />
+              <Tool
+                icon={ArrowRight}
+                label={'前进 (' + shortcut(']') + ')'}
+                disabled={history.index + 1 >= history.paths.length}
+                onClick={() => navigate(history.paths[history.index + 1], history.index + 1)}
+              />
+            </>
+          )}
           <div className="crumbs" title={path} data-drag>
-            {folder && !standalone && (
+            {folder && !folder.blank && !standalone && (
               <span className="root-name" title={rootName}>
                 {rootName}
               </span>
@@ -888,6 +915,7 @@ function App() {
             </>
           )}
           {appearance.toggle}
+          {folder?.blank && <Tool label="设置" icon={Settings2} onClick={() => openSettings('files')} />}
           {doc && (
             <div className="pop">
               <Tool label="更多操作" icon={Ellipsis} size={19} onClick={() => setMore(!more)} />
@@ -899,10 +927,12 @@ function App() {
                         <Save />
                         保存<kbd>{shortcut('S')}</kbd>
                       </button>
-                      <button onClick={() => ask('copy', standalone ? '' : parent(path))}>
-                        <Copy />
-                        另存副本
-                      </button>
+                      {!folder?.blank && (
+                        <button onClick={() => ask('copy', standalone ? '' : parent(path))}>
+                          <Copy />
+                          另存副本
+                        </button>
+                      )}
                     </>
                   )}
                   {doc.data.kind === 'text' && (
@@ -1001,19 +1031,24 @@ function App() {
             }
           </Tabs>
         ) : (
-          !busy && (
+          (!busy || folder?.blank) && (
             <div className="blank">
               <FolderOpen size={40} />
               <h2 title={rootName}>{rootName || 'Znote'}</h2>
-              <p>{folder ? '从左侧打开一个文件，或新建 Markdown 笔记。' : '选择一个文件夹来存放笔记。'}</p>
-              {folder && (
+              <p>
+                {folder?.blank
+                  ? '打开一个文件夹，或将 Markdown 文件拖到这里。'
+                  : folder
+                    ? '从左侧打开一个文件，或新建 Markdown 笔记。'
+                    : '选择一个文件夹来存放笔记。'}
+              </p>
+              {folder && !folder.blank ? (
                 <button className="primary" onClick={() => ask('file')}>
                   <FilePlus2 />
                   新建笔记
                 </button>
-              )}
-              {!folder && (
-                <button onClick={() => activate('pick')}>
+              ) : (
+                <button className="primary" onClick={() => activate('pick')}>
                   <FolderOpen />
                   打开文件夹
                 </button>

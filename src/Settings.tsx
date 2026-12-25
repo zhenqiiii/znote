@@ -54,12 +54,14 @@ export function SettingsPage(props: Props) {
               显示隐藏文件
               <span />
             </button>
-            <AttachmentSettings
-              workspace={props.workspace}
-              note={props.note}
-              current={props.attachments}
-              save={props.saveAttachments}
-            />
+            {props.workspace && (
+              <AttachmentSettings
+                workspace={props.workspace}
+                note={props.note}
+                current={props.attachments}
+                save={props.saveAttachments}
+              />
+            )}
           </section>
           {props.updates || <small>浏览器预览版</small>}
         </div>

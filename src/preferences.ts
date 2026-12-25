@@ -163,6 +163,7 @@ export function setPreferences(prefs: Preferences) {
 
 export function setWorkspaceState(folder: Folder, patch: WorkspaceState) {
   folder.state = { ...folder.state, ...patch }
+  if (folder.blank) return
   return save(
     { action: 'saveWorkspace', token: folder.token, state: { path: folder.id, ...patch } },
     patch,

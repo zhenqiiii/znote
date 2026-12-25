@@ -1203,7 +1203,7 @@ test('paragraph styles and colors follow the selection on resize and scroll', as
   }
 })
 
-async function desktop(t, automatic = false) {
+async function desktop(t, automatic = false, blank = false) {
   const page = await browser.newPage({ viewport: { width: 740, height: 480 }, locale: 'zh-CN' })
   page.setDefaultTimeout(6500)
   const errors = []
@@ -1213,7 +1213,8 @@ async function desktop(t, automatic = false) {
     assert.deepEqual(errors, [])
   })
   await page.clock.install()
-  await page.addInitScript((automatic) => {
+  const startup = { automatic, blank }
+  await page.addInitScript(({ automatic, blank }) => {
     let workspaces = [
       '/论文/research',
       '/实验/research',
@@ -1266,6 +1267,22 @@ async function desktop(t, automatic = false) {
       if (action === 'checkUpdate') return window.latest
       if (action === 'downloadUpdate' && window.hold) return new Promise((r) => (window.releaseDownload = r))
       if (action === 'setUpdates' || action === 'downloadUpdate' || action === 'installUpdate') return true
+      if (action === 'start' && blank) {
+        id = ''
+        return { id, name: '', blank: true, sample: false, token: String(token), workspaces }
+      }
+      if (action === 'pick') {
+        if (!window.picked) return null
+        id = window.picked
+        return {
+          id,
+          name: id.split('/').at(-1),
+          sample: false,
+          token: String(++token),
+          workspaces,
+          state: states[id],
+        }
+      }
       if (action !== 'start' && req.token !== String(token)) throw Error('已切换文件夹')
       if (action === 'clonePick') return window.cloneParent ?? null
       if (action === 'clone') {
@@ -1406,9 +1423,9 @@ async function desktop(t, automatic = false) {
       throw Error(action)
     }
     window.webkit = { messageHandlers: { znote: { postMessage } } }
-  }, automatic)
+  }, startup)
   await page.goto(origin)
-  await page.locator('.ProseMirror h1').waitFor()
+  await page.locator(blank ? '.blank .primary' : '.ProseMirror h1').waitFor()
   const menu = () => page.locator('.vault-btn').click()
   const updates = async () => {
     await page.getByRole('button', { name: '设置', exact: true }).click()
@@ -3349,10 +3366,12 @@ test('workspace menu groups actions and opens a separate window without replacin
   ])
   await page.getByRole('button', { name: '在新窗口打开 /实验/research' }).click()
   await menu()
-  await page.getByRole('button', { name: '在新窗口打开文件夹…' }).click()
+  assert.equal(await page.getByText('在新窗口打开文件夹…').count(), 0)
+  await page.getByRole('button', { name: '新建窗口', exact: true }).click()
+  await page.keyboard.press(apple ? 'Meta+Shift+n' : 'Control+Shift+n')
   assert.deepEqual(
     await page.evaluate(() => window.calls.filter((c) => c.action === 'newWindow').map((c) => c.path)),
-    ['/实验/research', ''],
+    ['/实验/research', '', ''],
   )
   assert.equal(
     await page.evaluate(() => window.calls.some((c) => c.action === 'workspace' || c.action === 'pick')),
@@ -3778,4 +3797,57 @@ test('GitHub review rechecks an edit made just before opening the conflict dialo
       .map((c) => c.sync?.op || c.action),
   )
   assert.deepEqual(last, ['write', 'plan'])
+})
+
+test('a new window stays blank until the user opens a folder and cancel leaves it ready', async (t) => {
+  const { page, menu } = await desktop(t, false, true)
+  const startup = await page.evaluate(() => window.calls.map((c) => c.action))
+  assert.equal(await page.title(), 'Znote')
+  assert.equal(
+    startup.some((a) => ['pick', 'read', 'list', 'sync', 'workspace', 'sample', 'saveWorkspace'].includes(a)),
+    false,
+  )
+  assert.equal(await page.locator('.sidebar, .tabs, .sync-button').count(), 0)
+  await menu()
+  assert.equal(await page.getByText(/当前空间 ·/).count(), 0)
+  assert.equal(await page.getByText('同步设置', { exact: true }).count(), 0)
+  await page.getByRole('button', { name: '新建窗口', exact: true }).click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'newWindow' && c.path === ''))
+  await page.locator('.blank .primary').click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'pick'))
+  assert.ok(await page.locator('.blank .primary').isVisible())
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'saveWorkspace')), false)
+  await page.evaluate(() => (window.picked = '/论文/research'))
+  await page.keyboard.press(apple ? 'Meta+o' : 'Control+o')
+  await page.locator('.ProseMirror h1').waitFor()
+  assert.equal(await page.locator('.vault-btn .name').innerText(), 'research')
+  assert.ok(await page.locator('.sidebar').isVisible())
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'pick').length), 2)
+})
+
+test('a blank window opens existing spaces directly and accepts standalone Markdown without persisting a workspace', async (t) => {
+  const { page, menu } = await desktop(t, false, true)
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('znote:open', { detail: ['/临时/读书.md'] })),
+  )
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('独立文件')
+  await page.locator('.save-text').click()
+  await page.waitForFunction(() =>
+    window.calls.some(
+      (c) => c.action === 'write' && c.path === '/临时/读书.md' && c.text.includes('独立文件'),
+    ),
+  )
+  await page.evaluate(() => window.znoteClose())
+  assert.equal(
+    await page.evaluate(() =>
+      window.calls.some((c) => ['saveWorkspace', 'sync', 'pick', 'list'].includes(c.action)),
+    ),
+    false,
+  )
+  await menu()
+  await page.locator('.workspace-open[title="/论文/research"]').click()
+  await page.locator('.sidebar .vault-btn[title="research"]').waitFor()
+  assert.equal(await page.locator('.ProseMirror h1').innerText(), '研究计划')
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'pick')), false)
 })

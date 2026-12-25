@@ -12,6 +12,7 @@ export type Folder = {
   name: string
   id: string
   sample: boolean
+  blank?: boolean
   token?: string
   opened?: string[]
   watching?: boolean
@@ -54,9 +55,10 @@ type NativeFolder = {
   name: string
   id: string
   sample: boolean
+  blank?: boolean
   token: string
   workspaces: string[]
-  state: WorkspaceState
+  state?: WorkspaceState
 }
 type Directory = FileSystemDirectoryHandle
 declare global {
@@ -70,6 +72,7 @@ declare global {
 
 export const external = (path: string) => /^(?:[a-z]:)?\//i.test(path)
 export function localPath(folder: Folder, path: string) {
+  if (folder.blank) return path
   const root = folder.id.replaceAll('\\', '/').replace(/\/$/, '') + '/'
   return (folder.insensitive ? path.toLowerCase().startsWith(root.toLowerCase()) : path.startsWith(root))
     ? path.slice(root.length)

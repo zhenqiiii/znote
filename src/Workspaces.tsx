@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Folder } from './files'
-import { native, revealLabel, shortcut } from './platform'
+import { native, newWindowKeys, revealLabel, shortcut } from './platform'
 import { preference, saveWorkspaceNames } from './preferences'
 import { Brand, Menu, Modal } from './ui'
 
@@ -149,7 +149,7 @@ export function WorkspaceMenu({
 }: Props) {
   const active = useRef<HTMLButtonElement>(null)
   const [editing, edit] = useState<string>()
-  const name = names.label(folder)
+  const name = folder.blank ? '笔记空间' : names.label(folder)
   useEffect(() => {
     if (open) active.current?.scrollIntoView({ block: 'nearest' })
   }, [open])
@@ -240,9 +240,9 @@ export function WorkspaceMenu({
             打开文件夹…<kbd>{shortcut('O')}</kbd>
           </button>
           {newWindow && (
-            <button onClick={() => newWindow()}>
+            <button onClick={() => newWindow()} aria-label="新建窗口">
               <AppWindow />
-              在新窗口打开文件夹…
+              新建窗口<kbd>{newWindowKeys}</kbd>
             </button>
           )}
           {clone && (
@@ -256,27 +256,31 @@ export function WorkspaceMenu({
               打开示例笔记
             </button>
           )}
-          <hr />
-          <small className="name" title={'当前空间 · ' + name}>
-            当前空间 · {name}
-          </small>
-          {sync && (
-            <button onClick={sync}>
-              <Cloud />
-              同步设置
-            </button>
-          )}
-          {!folder.workspaces?.includes(folder.id) && (
-            <button onClick={() => edit(folder.id)}>
-              <Pencil />
-              重命名笔记空间
-            </button>
-          )}
-          {folder.reveal && (
-            <button onClick={() => folder.reveal?.('')}>
-              <ArrowUpRight />
-              {revealLabel}
-            </button>
+          {!folder.blank && (
+            <>
+              <hr />
+              <small className="name" title={'当前空间 · ' + name}>
+                当前空间 · {name}
+              </small>
+              {sync && (
+                <button onClick={sync}>
+                  <Cloud />
+                  同步设置
+                </button>
+              )}
+              {!folder.workspaces?.includes(folder.id) && (
+                <button onClick={() => edit(folder.id)}>
+                  <Pencil />
+                  重命名笔记空间
+                </button>
+              )}
+              {folder.reveal && (
+                <button onClick={() => folder.reveal?.('')}>
+                  <ArrowUpRight />
+                  {revealLabel}
+                </button>
+              )}
+            </>
           )}
         </Menu>
       )}

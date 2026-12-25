@@ -39,16 +39,20 @@ import WebKit
         }
     }
 
-    func openWindow(_ url: URL) throws {
-        if let other = existing(url) {
+    func openWindow(_ url: URL? = nil) throws {
+        if let url, let other = existing(url) {
             other.focus()
             return
         }
         let next = NoteWindow(self)
-        next.starting = try next.activate(url)
+        if let url {
+            next.starting = try next.activate(url)
+        } else {
+            next.starting = try next.blankWindow()
+        }
         windows.append(next)
         next.show()
-        refreshSpaces(except: next)
+        if url != nil { refreshSpaces(except: next) }
     }
 
     // Route the pointer only to the frontmost Znote window under it. Each
@@ -59,7 +63,7 @@ import WebKit
         let point = source.window.convertPoint(toScreen: origin.convert(position, to: nil))
         let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
         let target = phase == "leave" ? nil : windows.first {
-            $0 !== source && $0.ready && !$0.closing && $0.window.windowNumber == number
+            $0 !== source && $0.ready && $0.folder != nil && !$0.closing && $0.window.windowNumber == number
         }
         if target !== dragTarget { dragTarget?.send("fileDrag", [:]) }
         dragTarget = target
@@ -126,11 +130,11 @@ import WebKit
         app.addItem(withTitle: "隐藏 Znote", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Znote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = section("文件")
-        for (label, key) in [("新建笔记", "n"), ("新建标签页", "t"), ("关闭标签页", "w"), ("打开文件夹…", "o"), ("保存", "s"), ("搜索文件", "p"), ("文内查找", "f"), ("全文搜索", "F")] {
+        for (label, key) in [("新建笔记", "n"), ("新建标签页", "t"), ("新建窗口", "N"), ("关闭标签页", "w"), ("打开文件夹…", "o"), ("保存", "s"), ("搜索文件", "p"), ("文内查找", "f"), ("全文搜索", "F")] {
             let item = file.addItem(withTitle: label, action: #selector(command(_:)), keyEquivalent: key.lowercased())
             item.target = self
             item.representedObject = key
-            if key == "F" { item.keyEquivalentModifierMask = [.command, .shift] }
+            if key == "F" || key == "N" { item.keyEquivalentModifierMask = [.command, .shift] }
         }
         file.addItem(.separator())
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "")
@@ -229,7 +233,7 @@ import WebKit
     private var notes = OpenNotes()
     private var pendingFiles: [URL] = []
 
-    private var token = ""
+    private var token = UUID().uuidString
     private(set) var closing = false
     private(set) var ready = false
     private let resources = Bundle.main.resourceURL!
@@ -323,12 +327,18 @@ import WebKit
         return try activate(url)
     }
 
+    func blankWindow() throws -> Payload {
+        ["blank": true, "id": "", "name": "", "sample": false, "token": token,
+         "workspaces": try data.paths]
+    }
+
     func activate(_ location: URL, restoring: Bool = false) throws -> Payload {
         let opened = try Folder(location)
         _ = try opened.list("", hidden: false)
         let isSample = opened.root.path == data.sample.resolvingSymlinksInPath().standardizedFileURL.path
         let state = try payload(data.state(opened.root.path))
         let paths = try data.remember(opened.root.path, sample: isSample, restoring: restoring)
+        notes.restore(try data.settings.openFiles?[opened.root.path] ?? [])
         let sensitive = try? opened.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
         folder = opened
         cloneLocation = nil
@@ -463,7 +473,6 @@ import WebKit
                 }
             case "start":
                 let prefs = try data.settings
-                notes.restore(prefs.openFiles?.values.flatMap { $0 } ?? [])
                 var result: Payload
                 if let starting {
                     result = starting
@@ -494,15 +503,15 @@ import WebKit
                     do { reply(try switchTo(target), nil) }
                     catch { throw NoteError("无法打开这个目录，请检查位置或访问权限。") }
                 }
-            case "pick", "newWindow", "clonePick":
-                if action == "newWindow" {
-                    guard req["token"] as? String == token else { throw NoteError("已切换笔记空间。") }
-                    if let path = req["path"] as? String, !path.isEmpty {
-                        try owner.openWindow(data.resolve(path))
-                        reply(true, nil)
-                        return
-                    }
+            case "newWindow":
+                guard req["token"] as? String == token else { throw NoteError("已切换笔记空间。") }
+                if let path = req["path"] as? String, !path.isEmpty {
+                    try owner.openWindow(data.resolve(path))
+                } else {
+                    try owner.openWindow()
                 }
+                reply(true, nil)
+            case "pick", "clonePick":
                 let picker = NSOpenPanel()
                 picker.canChooseFiles = false
                 picker.canChooseDirectories = true
@@ -512,15 +521,17 @@ import WebKit
                     guard req["token"] as? String == token else { throw NoteError("已切换笔记空间。") }
                     picker.message = "选择保存位置，Znote 会在这里新建仓库文件夹。"
                 }
-                guard picker.runModal() == .OK, let url = picker.url else { reply(NSNull(), nil); return }
-                if action == "clonePick" {
-                    let parent = url.resolvingSymlinksInPath().standardizedFileURL
-                    cloneLocation = (parent, cloneLocation?.id ?? UUID().uuidString.replacingOccurrences(of: "-", with: ""))
-                    reply(parent.path, nil)
-                } else if action == "newWindow" {
-                    try owner.openWindow(url)
-                    reply(true, nil)
-                } else { reply(try switchTo(url), nil) }
+                picker.beginSheetModal(for: window) { [self] response in
+                    guard response == .OK, let url = picker.url else { reply(NSNull(), nil); return }
+                    if action == "clonePick" {
+                        let parent = url.resolvingSymlinksInPath().standardizedFileURL
+                        cloneLocation = (parent, cloneLocation?.id ?? UUID().uuidString.replacingOccurrences(of: "-", with: ""))
+                        reply(parent.path, nil)
+                    } else {
+                        do { reply(try switchTo(url), nil) }
+                        catch { reply(nil, error.localizedDescription) }
+                    }
+                }
             case "drag":
                 if let event = NSApp.currentEvent, event.type == .leftMouseDown {
                     if event.clickCount == 2 { window.zoom(nil) }
@@ -534,14 +545,14 @@ import WebKit
                 }
                 reply(NSWorkspace.shared.open(url), nil)
             default:
-                guard let opened = folder, req["token"] as? String == token else {
+                guard req["token"] as? String == token else {
                     throw NoteError("已切换文件夹，请重新打开文件。")
                 }
-                if action == "canPaste" {
+                if action == "canPaste", folder != nil {
                     reply(owner.clipboard?.change == NSPasteboard.general.changeCount, nil)
                     return
                 }
-                if action == "fileDrag" || action == "copyFile" {
+                if let opened = folder, action == "fileDrag" || action == "copyFile" {
                     let file = Folder.FileCopy(folder: opened, path: req["path"] as? String ?? "",
                                                version: req["version"] as? String,
                                                note: req["note"] == nil ? nil : try decode("note"))
@@ -559,7 +570,7 @@ import WebKit
                     }
                     return
                 }
-                if action == "pasteFile" {
+                if let opened = folder, action == "pasteFile" {
                     let file: Folder.FileCopy
                     if let ticket = req["name"] as? String {
                         guard let transfer = drop, transfer.ticket == ticket else { throw NoteError("请重新拖动文件。") }
@@ -648,6 +659,7 @@ import WebKit
                     }
                     return
                 }
+                guard let opened = folder else { throw NoteError("请先打开文件夹。") }
                 if action == "copyPath" {
                     let target = try opened.resolve(req["path"] as? String ?? "")
                     NSPasteboard.general.clearContents()
@@ -734,7 +746,7 @@ import WebKit
         web.configuration.userContentController.removeScriptMessageHandler(forName: "znote", contentWorld: .page)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         owner.windows.removeAll { $0 === self }
-        if let root = owner.active?.folder?.root { try? data.update { $0.lastFolder = root.path } }
+        if folder != nil, let root = owner.active?.folder?.root { try? data.update { $0.lastFolder = root.path } }
     }
 }
 

@@ -570,6 +570,9 @@ main[hidden] {
 .mac.collapsed .top {
   padding-left: calc(90px / var(--zoom));
 }
+.top > .vault + .crumbs:empty {
+  border: 0;
+}
 .crumbs {
   flex: 1;
   min-width: 0;

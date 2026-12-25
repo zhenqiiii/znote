@@ -39,6 +39,9 @@ internal sealed class MainWindow : Form
     private static MainWindow? dragTarget;
     private (string Ticket, Folder.FileCopy File)? drop;
     private string? starting;
+    private readonly bool startBlank;
+    private readonly string windowToken = Guid.NewGuid().ToString("N");
+    private string ActiveToken => current?.Token ?? windowToken;
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")]
@@ -66,6 +69,7 @@ internal sealed class MainWindow : Form
         pendingFiles = [.. files];
         this.testing = testing;
         starting = selected;
+        startBlank = previous != null && selected == null;
         data = previous?.data ?? (testing ? Directory.CreateTempSubdirectory("znote-check-").FullName
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Znote"));
         config = previous?.config ?? new AppData(data);
@@ -163,7 +167,7 @@ internal sealed class MainWindow : Form
             };
             core.WebMessageReceived += Receive;
             core.DocumentTitleChanged += (_, _) => Text = core.DocumentTitle;
-            var runTests = testing && starting == null;
+            var runTests = testing && !startBlank && starting == null;
             if (runTests) await SeedLegacySettings(core);
             core.Navigate(Home);
             if (runTests) await SelfTest(core);
@@ -237,7 +241,7 @@ internal sealed class MainWindow : Form
             (int)Math.Round(message.Y * web.ClientSize.Height)));
         var handle = GetAncestor(WindowFromPoint(point), 2); // GA_ROOT
         var target = phase == "leave" ? null : Windows.FirstOrDefault(w =>
-            w != this && w.ready && !w.closed && w.pendingClose == null && w.Handle == handle);
+            w != this && w.ready && w.current != null && !w.closed && w.pendingClose == null && w.Handle == handle);
         if (target != dragTarget) dragTarget?.Send("fileDrag", new { });
         dragTarget = target;
         if (target == null) return;
@@ -324,6 +328,8 @@ internal sealed class MainWindow : Form
         }
         var sample = string.Equals(folder.Root, SamplePath, StringComparison.OrdinalIgnoreCase);
         var (id, paths, state) = config.Remember(folder.Root, sample, restore);
+        if (config.Preferences.OpenFiles?.TryGetValue(id, out var files) == true)
+            notes.Restore(files);
         current = folder;
         cloneLocation = null;
         currentId = id;
@@ -341,9 +347,13 @@ internal sealed class MainWindow : Form
     {
         switch (message.Action)
         {
+            case "newWindow" when message.Path == "":
+                if (message.Token != ActiveToken) throw new IOException("已切换笔记空间。");
+                new MainWindow(testing, [], this).Show();
+                return true;
             case "clonePick":
             {
-                if (current == null || current.Token != message.Token) throw new IOException("已切换笔记空间。");
+                if (ActiveToken != message.Token) throw new IOException("已切换笔记空间。");
                 using var picker = new FolderBrowserDialog {
                     Description = "选择保存位置，Znote 会在这里新建仓库文件夹。", UseDescriptionForTitle = true
                 };
@@ -353,7 +363,7 @@ internal sealed class MainWindow : Form
             }
             case "clone" when message.Sync is JsonElement clone:
             {
-                if (current == null || current.Token != message.Token || cloneLocation is not { } location ||
+                if (ActiveToken != message.Token || cloneLocation is not { } location ||
                     message.Path != location.Parent) throw new IOException("请重新选择保存位置。");
                 var cancel = clone.GetProperty("op").GetString() == "cancel";
                 if (cancel) cloneLocation = null;
@@ -366,7 +376,7 @@ internal sealed class MainWindow : Form
                 await disk.WaitAsync();
                 try
                 {
-                    if (current.Token != message.Token) throw new IOException("已切换笔记空间。");
+                    if (ActiveToken != message.Token) throw new IOException("已切换笔记空间。");
                     var opened = await Task.Run(() => Activate(path, false));
                     drop = null;
                     RefreshSpaces();
@@ -413,7 +423,7 @@ internal sealed class MainWindow : Form
                 return true;
         }
         string? selected = null;
-        if (message.Action == "pick" || (message.Action == "newWindow" && message.Path == ""))
+        if (message.Action == "pick")
         {
             using var picker = new FolderBrowserDialog { Description = "打开文件夹", UseDescriptionForTitle = true };
             if (picker.ShowDialog(this) != DialogResult.OK) return null;
@@ -442,7 +452,7 @@ internal sealed class MainWindow : Form
             }
             if (message.Action is "newWindow" or "workspace" or "pick" or "sample")
             {
-                if (message.Action is "newWindow" or "workspace" && current?.Token != message.Token)
+                if (message.Action is "newWindow" or "workspace" && ActiveToken != message.Token)
                     throw new IOException("已切换文件夹。");
                 selected ??= message.Action == "sample" ? SamplePath : config.Resolve(message.Path);
                 var existing = Existing(selected);
@@ -466,10 +476,15 @@ internal sealed class MainWindow : Form
                 if (message.Action == "start")
                 {
                     selected = starting;
-                    if (config.Preferences.OpenFiles is { } stored)
-                        notes.Restore(stored.Values.SelectMany(paths => paths));
                     opened = notes.Accept(pendingFiles);
                     pendingFiles.Clear();
+                    if (startBlank)
+                    {
+                        var workspaces = config.Paths;
+                        ready = true;
+                        return new { blank = true, name = "", id = "", token = ActiveToken, sample = false,
+                            workspaces, insensitive = true, opened };
+                    }
                 }
                 var result = await Task.Run(() => Activate(selected, message.Action == "start" && selected == null, opened));
                 starting = null;
@@ -479,9 +494,9 @@ internal sealed class MainWindow : Form
                 if (pendingFiles.Count > 0) BeginInvoke(() => { OpenFiles(pendingFiles); pendingFiles.Clear(); });
                 return result;
             }
-            var folder = current ?? throw new IOException("请先打开文件夹。");
-            if (message.Token != folder.Token) throw new IOException("已切换文件夹。");
-            if (message.Action == "saveWorkspace" && message.State is { } state && state.Path == currentId)
+            var folder = current;
+            if (message.Token != ActiveToken) throw new IOException("已切换文件夹。");
+            if (folder != null && message.Action == "saveWorkspace" && message.State is { } state && state.Path == currentId)
             {
                 var granted = state.Tabs?.Where(notes.Contains).ToArray();
                 await Task.Run(() =>
@@ -517,8 +532,8 @@ internal sealed class MainWindow : Form
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 { throw new IOException("无法打开这个目录，请检查位置或访问权限。", e); }
             }
-            if (message.Action == "canPaste") return clipboard?.Sequence == GetClipboardSequenceNumber();
-            if (message.Action is "copyFile" or "fileDrag")
+            if (message.Action == "canPaste") return folder != null && clipboard?.Sequence == GetClipboardSequenceNumber();
+            if (folder != null && message.Action is "copyFile" or "fileDrag")
             {
                 var file = new Folder.FileCopy(folder, message.Path, message.Version, message.Note);
                 if (message.Action == "fileDrag") DragFile(message, file);
@@ -530,7 +545,7 @@ internal sealed class MainWindow : Form
                 }
                 return true;
             }
-            if (message.Action == "pasteFile")
+            if (folder != null && message.Action == "pasteFile")
             {
                 Folder.FileCopy transferFile;
                 if (message.Name != null)
@@ -568,17 +583,19 @@ internal sealed class MainWindow : Form
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK)
                     throw new IOException("已取消保存。");
             }
-            if (Path.IsPathFullyQualified(message.Path) && message.Action != "reveal")
+            if (message.Action == "reveal")
+            {
+                var file = Path.IsPathFullyQualified(message.Path) ? notes.Resolve(message.Path)
+                    : folder?.Resolve(message.Path) ?? throw new IOException("请先打开文件夹。");
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = false });
+                return true;
+            }
+            if (Path.IsPathFullyQualified(message.Path))
                 return notes.Perform(message);
+            if (folder == null) throw new IOException("请先打开文件夹。");
             if (message.Action == "copyPath")
             {
                 Clipboard.SetText(folder.Resolve(message.Path));
-                return true;
-            }
-            if (message.Action == "reveal")
-            {
-                var file = Path.IsPathFullyQualified(message.Path) ? notes.Resolve(message.Path) : folder.Resolve(message.Path);
-                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = false });
                 return true;
             }
             return await Task.Run(() => folder.Perform(message));
@@ -931,6 +948,46 @@ internal sealed class MainWindow : Form
             throw new IOException("新笔记的标题字号或引用保存格式不正确。");
     }
 
+    private async Task TestBlankWindow()
+    {
+        var previous = config.Preferences.LastFolder;
+        var source = current!;
+        var spaces = config.Paths;
+        await Dispatch(new Request(0, "newWindow", Token: source.Token));
+        var other = Windows.Single(w => w != this);
+        try
+        {
+            for (var i = 0; i < 120; i++)
+            {
+                await Task.Delay(100);
+                if (other.ready && await other.web.CoreWebView2.ExecuteScriptAsync(
+                        "!!document.querySelector('.blank .primary') && !document.querySelector('.sidebar, .tabs')") == "true") break;
+                if (i == 119) throw new IOException("新窗口没有显示打开文件夹的入口。");
+            }
+            if (other.current != null || other.watcher != null || current != source ||
+                config.Preferences.LastFolder != previous || !config.Paths.SequenceEqual(spaces))
+                throw new IOException("空白窗口不应载入或更改笔记空间。");
+            var note = Path.Combine(data, "空白窗口测试.md");
+            File.WriteAllText(note, "# 直接打开");
+            other.OpenFiles([note]);
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(80);
+                if (await other.web.CoreWebView2.ExecuteScriptAsync(
+                        "document.querySelector('.ProseMirror h1')?.textContent === '直接打开'") == "true") break;
+                if (i == 99) throw new IOException("新窗口没有打开单个 Markdown 文件。");
+            }
+        }
+        finally
+        {
+            other.Close();
+            for (var i = 0; i < 100 && !other.IsDisposed; i++) await Task.Delay(100);
+            if (!other.IsDisposed) other.Dispose();
+        }
+        if (current != source || Windows.Count() != 1 || config.Preferences.LastFolder != previous)
+            throw new IOException("关闭空白窗口影响了原窗口。");
+    }
+
     private async Task TestWorkspaceWindows()
     {
         var source = current!;
@@ -1098,6 +1155,7 @@ internal sealed class MainWindow : Form
             await TestImage(core);
             await TestImageResize(core);
             await TestDocuments(core);
+            await TestBlankWindow();
             await TestWorkspaceWindows();
             var syncRoot = Directory.CreateDirectory(Path.Combine(data, "同步测试")).FullName;
             var probe = await WorkspaceSync.Run(JsonSerializer.SerializeToElement(new { op = "suggest" }), syncRoot, data);
@@ -1116,7 +1174,7 @@ internal sealed class MainWindow : Form
         if (dragTarget == this) dragTarget = null;
         var remaining = Windows.FirstOrDefault(w => w != this && !w.closed);
         if (remaining == null) updates.Dispose();
-        else if (remaining.currentId is string id)
+        else if (currentId != null && remaining.currentId is string id)
         {
             try { config.Update(s => s with { LastFolder = id }); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
