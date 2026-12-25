@@ -19,6 +19,7 @@ import {
   ListTree,
   PanelLeft,
   Pencil,
+  RefreshCw,
   RotateCw,
   Save,
   Star,
@@ -74,6 +75,7 @@ import './motion.css'
 import './sync.css'
 import { WorkspaceSync } from './workspaceSync'
 import { SyncDialog, SyncIndicator } from './Sync'
+import { CloneDialog } from './CloneDialog'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
 type ImageChoice = 'include' | 'noteOnly' | 'cancel'
@@ -134,7 +136,7 @@ function App() {
     timer.current = window.setTimeout(() => message(''), 4000)
   }
   const images = useImageMenu(session, notify, refreshTree)
-  const cloneInto = useRef<Session | undefined>(undefined)
+  const [cloning, setCloning] = useState(false)
   const sync = useMemo(
     () =>
       session && native && !session.root.sample
@@ -142,7 +144,10 @@ function App() {
         : undefined,
     [session],
   )
-  useEffect(() => sync?.start(cloneInto.current === session), [sync, session])
+  useEffect(() => sync?.start(), [sync])
+  useEffect(() => {
+    if (!busy) sync?.onReady()
+  }, [sync, busy])
   const begin = (kind: 'copy' | 'busy' = 'busy') => {
     if (lock.current) return false
     setOperation(kind)
@@ -207,23 +212,33 @@ function App() {
     }
   }
 
-  async function activate(action: 'pick' | 'sample' | 'start' | 'workspace' | 'clone', savedPath = '') {
-    if (!begin()) return
+  async function activate(
+    action: 'pick' | 'sample' | 'start' | 'workspace' | (() => Promise<Folder | null>),
+    savedPath = '',
+  ) {
+    const clone = typeof action === 'function'
+    if (!begin()) {
+      if (clone) throw Error('正在处理当前空间，请稍后重试。')
+      return
+    }
     const area = document.querySelector<HTMLElement>('.desk')
     if (area) area.inert = true
     try {
-      if (!(await prepare(true))) return
+      if (!(await prepare(true))) {
+        if (clone) throw Error('请先保存当前空间的修改，再克隆仓库。')
+        return
+      }
       session?.remember()
       await flushPreferences()
       await sync?.leave()
-      const root =
-        action === 'workspace'
+      const root = clone
+        ? await action()
+        : action === 'workspace'
           ? await folder?.reopen?.(savedPath)
-          : await openFolder(action === 'clone' ? 'pick' : action)
+          : await openFolder(action)
       if (!root) return
       const next = new Session(root, redraw, (file) => markSaved({ dir: parent(file) }))
-      cloneInto.current = action === 'clone' ? next : undefined
-      if (action === 'clone' && root.sample) notify('请选择一个空的本地文件夹。')
+      setCloning(false)
       const opened = (root.opened ?? []).map((p) => localPath(root, p))
       const state = workspaceState(root)
       session?.dispose()
@@ -237,6 +252,7 @@ function App() {
       collapse(external(next.active?.path ?? ''))
       if (opened.length && !next.get(opened.at(-1)!)) notify('无法打开所选笔记，请检查文件位置和访问权限。')
     } catch (e) {
+      if (clone) throw e
       notify(errorText(e))
     } finally {
       if (area) area.inert = false
@@ -760,7 +776,7 @@ function App() {
           drop={copyFile}
           paste={pasteFile}
           sync={sync ? () => sync.open() : undefined}
-          clone={native ? () => void activate('clone') : undefined}
+          clone={native && folder.token ? () => setCloning(true) : undefined}
           reopen={(path) => activate('workspace', path)}
           forget={forget}
           openSettings={() => openSettings('files')}
@@ -1007,6 +1023,15 @@ function App() {
         )}
       </main>
       {images.ui}
+      {cloning && folder?.token && (
+        <CloneDialog token={folder.token} activate={activate} close={() => setCloning(false)} />
+      )}
+      {sync?.opening && (
+        <div className="toast opening-sync sync-spin" role="status">
+          <RefreshCw size={15} />
+          <span>正在同步「{rootName}」</span>
+        </div>
+      )}
       {sync && <SyncDialog sync={sync} name={rootName} />}
       {settings && folder && (
         <SettingsPage

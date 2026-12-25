@@ -50,6 +50,7 @@ internal sealed class MainWindow : Form
     private readonly WindowsUpdates updates;
     private readonly bool testing;
     private Folder? current;
+    private (string Parent, string Id)? cloneLocation;
     private string? currentId;
     private bool ready, closed, testsPassed;
     private readonly OpenNotes notes = new();
@@ -324,6 +325,7 @@ internal sealed class MainWindow : Form
         var sample = string.Equals(folder.Root, SamplePath, StringComparison.OrdinalIgnoreCase);
         var (id, paths, state) = config.Remember(folder.Root, sample, restore);
         current = folder;
+        cloneLocation = null;
         currentId = id;
         return new { name = new DirectoryInfo(id).Name, id, token = folder.Token,
             sample, workspaces = paths, state, watching = Watch(folder.Root), insensitive = true, opened };
@@ -339,6 +341,39 @@ internal sealed class MainWindow : Form
     {
         switch (message.Action)
         {
+            case "clonePick":
+            {
+                if (current == null || current.Token != message.Token) throw new IOException("已切换笔记空间。");
+                using var picker = new FolderBrowserDialog {
+                    Description = "选择保存位置，Znote 会在这里新建仓库文件夹。", UseDescriptionForTitle = true
+                };
+                if (picker.ShowDialog(this) != DialogResult.OK) return null;
+                cloneLocation = (picker.SelectedPath, cloneLocation?.Id ?? Guid.NewGuid().ToString("N"));
+                return picker.SelectedPath;
+            }
+            case "clone" when message.Sync is JsonElement clone:
+            {
+                if (current == null || current.Token != message.Token || cloneLocation is not { } location ||
+                    message.Path != location.Parent) throw new IOException("请重新选择保存位置。");
+                var cancel = clone.GetProperty("op").GetString() == "cancel";
+                if (cancel) cloneLocation = null;
+                var result = await Task.Run(() => WorkspaceSync.Run(clone, location.Parent, data, location.Id));
+                if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
+                if (cancel) return true;
+                if (cloneLocation != location) throw new IOException("保存位置已改变。");
+                if (!result.TryGetProperty("destination", out var dest)) return result;
+                var path = dest.GetString() ?? throw new IOException("无法打开克隆的文件夹。");
+                await disk.WaitAsync();
+                try
+                {
+                    if (current.Token != message.Token) throw new IOException("已切换笔记空间。");
+                    var opened = await Task.Run(() => Activate(path, false));
+                    drop = null;
+                    RefreshSpaces();
+                    return opened;
+                }
+                finally { disk.Release(); }
+            }
             case "sync" when message.Sync is JsonElement sync:
             {
                 var active = current;

@@ -223,6 +223,11 @@ function nativeFolder(root: NativeFolder): Folder {
   }
 }
 
+export async function openClone(token: string, path: string, sync: object): Promise<Folder | null> {
+  const root = (await host!.postMessage({ action: 'clone', token, path, sync })) as NativeFolder | null
+  return root ? nativeFolder(root) : null
+}
+
 export async function openFolder(action: 'start' | 'pick' | 'sample'): Promise<Folder | null> {
   if (host) {
     const root = (await host.postMessage({ action })) as NativeFolder | null

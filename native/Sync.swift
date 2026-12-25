@@ -3,7 +3,7 @@ import Foundation
 // The folder comes from a native directory picker. Git runs in a child
 // process, with no shell and no credentials in arguments or preferences.
 enum WorkspaceSync {
-    static func run(_ request: Data, root: URL, settings: URL) throws -> Payload {
+    static func run(_ request: Data, root: URL, settings: URL, cloneID: String? = nil) throws -> Payload {
         guard let helper = Bundle.main.executableURL?.deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Helpers/ZnoteSync") else {
             throw NoteError("未找到同步工具，请重新下载 Znote。")
@@ -11,6 +11,7 @@ enum WorkspaceSync {
         let task = Process(), input = Pipe(), output = Pipe()
         task.executableURL = helper
         task.arguments = [root.path, settings.path]
+        if let id = cloneID { task.arguments?.append(id) }
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         task.environment = env

@@ -1267,6 +1267,22 @@ async function desktop(t, automatic = false) {
       if (action === 'downloadUpdate' && window.hold) return new Promise((r) => (window.releaseDownload = r))
       if (action === 'setUpdates' || action === 'downloadUpdate' || action === 'installUpdate') return true
       if (action !== 'start' && req.token !== String(token)) throw Error('已切换文件夹')
+      if (action === 'clonePick') return window.cloneParent ?? null
+      if (action === 'clone') {
+        if (req.sync.op === 'cancel') return true
+        if (window.cloneFailure) throw Error(window.cloneFailure)
+        if (path !== window.cloneParent) throw Error('未选择位置')
+        if (req.sync.op === 'preview') {
+          window.previewed = JSON.stringify(req.sync.config)
+          return { plan: { id: 'clone-ticket', changes: [{ path: '笔记.md', kind: 'download' }] } }
+        }
+        if (req.sync.ticket !== 'clone-ticket' || JSON.stringify(req.sync.config) !== window.previewed)
+          throw Error('克隆预览已过期')
+        id = path + '/notes'
+        workspaces.push(id)
+        window.syncState = { config: req.sync.config }
+        return { id, name: 'notes', state: {}, token: String(++token), workspaces, sample: false }
+      }
       if (action === 'sync') {
         const q = req.sync
         const status = (window.syncState ??= {})
@@ -1274,10 +1290,12 @@ async function desktop(t, automatic = false) {
         if (q.op === 'preview' || q.op === 'plan') {
           if (window.offline) return { error: '网络不可用' }
           if (q.op === 'preview') window.draft = q.config
+          const changes = window.syncFiles ?? [{ path: '笔记.md', kind: 'upload' }]
           if (window.holdPlan) await new Promise((r) => (window.resumePlan = r))
+          if (window.upToDate) return { ...status, last: Date.now() }
           return {
             ...status,
-            plan: { id: 'expected', changes: window.syncFiles ?? [{ path: '笔记.md', kind: 'upload' }] },
+            plan: { id: 'expected', changes },
           }
         }
         if (q.op === 'apply') {
@@ -1320,6 +1338,10 @@ async function desktop(t, automatic = false) {
       if (action === 'workspace') {
         if (path.includes('已移动')) throw Error('无法打开这个目录')
         id = path
+        if (window.openSync) {
+          window.syncState = { config: window.openSync }
+          states[id] = { last: '笔记.md' }
+        }
         token++
       }
       if (action === 'start' || action === 'workspace') {
@@ -3545,4 +3567,215 @@ test('moving shared images waits for link approval and handles destination colli
     '资料库/文献.md': '![](assets/插图-1.png)',
     '笔记 副本.md': '<img src="资料库/assets/插图-1.png" width="140">',
   })
+})
+
+test('GitHub cloning asks for the address before picking a location and never switches on cancel or failure', async (t) => {
+  const { page, menu } = await desktop(t)
+  const by = (name) => page.getByRole('button', { name, exact: true })
+  const input = page.locator('#clone-url')
+  const parent = page.locator('#clone-parent')
+  const name = page.locator('.vault-btn .name')
+  const open = async () => {
+    await menu()
+    await page.locator('.clone-space').click()
+    await input.waitFor()
+    assert.ok(await input.evaluate((el) => el === document.activeElement))
+    assert.ok((await input.boundingBox()).y < (await parent.boundingBox()).y)
+  }
+  await open()
+  assert.equal(
+    await page.evaluate(() => window.calls.some((c) => ['pick', 'clonePick'].includes(c.action))),
+    false,
+  )
+  await input.fill('https://github.com/example/notes.git/')
+  await parent.click()
+  assert.ok(await by('预览克隆').isDisabled())
+  await page.evaluate(() => (window.cloneParent = 'C:\\文档\\'))
+  await parent.click()
+  assert.equal(await page.locator('.clone-path').innerText(), '将创建 C:\\文档\\notes')
+  await page.evaluate(() => (window.cloneParent = null))
+  await parent.click()
+  assert.equal(await page.locator('.clone-path').innerText(), '将创建 C:\\文档\\notes')
+  await page.evaluate(() => (window.cloneParent = '/文稿'))
+  await parent.click()
+  await by('预览克隆').click()
+  await page.locator('.sync-file').waitFor()
+  assert.equal(await name.textContent(), 'research')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() =>
+    window.calls.some((c) => c.action === 'clone' && c.sync.op === 'cancel' && c.path === '/文稿'),
+  )
+  assert.equal(await name.textContent(), 'research')
+  await open()
+  await input.fill('https://user@github.com/example/notes')
+  await parent.click()
+  await by('预览克隆').click()
+  await page.getByRole('alert').waitFor()
+  assert.equal(
+    await page.evaluate(() => window.calls.some((c) => c.sync?.config?.url?.includes('user@'))),
+    false,
+  )
+  await input.fill('git@github.com:example/notes.git')
+  await page.locator('summary').click()
+  await page.getByLabel('同步分支').fill('writing')
+  await page.getByLabel('自动同步', { exact: true }).selectOption('off')
+  await by('预览克隆').click()
+  await by('返回').click()
+  assert.equal(await input.inputValue(), 'git@github.com:example/notes.git')
+  await by('预览克隆').click()
+  await page.evaluate(() => (window.cloneFailure = '无法新建文件夹'))
+  await by('克隆并打开').click()
+  assert.equal(await page.getByRole('alert').innerText(), '无法新建文件夹')
+  assert.equal(await name.textContent(), 'research')
+  assert.equal(await page.locator('.ProseMirror h1').textContent(), '研究计划')
+  await page.evaluate(() => (window.cloneFailure = ''))
+  await by('预览克隆').click()
+  await by('克隆并打开').click()
+  await page.locator('.vault-btn[title="notes"]').waitFor()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.deepEqual(await page.evaluate(() => window.syncState.config), {
+    url: 'git@github.com:example/notes.git',
+    branch: 'writing',
+    idle: 5,
+    interval: 30,
+    paused: true,
+  })
+  assert.equal(
+    await page.evaluate(() => window.calls.some((c) => c.sync?.op === 'push' || c.action === 'pick')),
+    false,
+  )
+})
+
+async function openSyncSpace(t, options = {}) {
+  const ui = await syncUI(t)
+  const { page } = ui
+  await page.evaluate((opts) => {
+    window.openSync = {
+      url: 'https://github.com/example/notes.git',
+      branch: 'main',
+      paused: !!opts.paused,
+      interval: 30,
+      idle: 5,
+    }
+    window.holdPlan = !opts.offline
+    window.offline = opts.offline
+    window.upToDate = opts.upToDate
+    window.syncFiles = [{ path: '笔记.md', kind: 'download' }]
+  }, options)
+  await page.locator('.vault-btn').click()
+  await page.locator('.workspace-open[title="/文稿/选题"]').click()
+  await page.locator('.vault-btn[title="选题"]').waitFor()
+  await page.locator('.ProseMirror h1').waitFor()
+  return ui
+}
+
+test('GitHub opening notice allows editing and rejects a stale download after auto-save, rechecking conflicts', async (t) => {
+  const { page, indicator, calls, by } = await openSyncSpace(t)
+  const toast = page.locator('.opening-sync')
+  await toast.waitFor()
+  assert.match(await toast.innerText(), /正在同步「选题」/)
+  const box = await toast.boundingBox()
+  assert.ok(box.x > 350 && box.y > 300)
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' 本地新增')
+  await page.clock.fastForward(900)
+  await page.waitForFunction(() =>
+    window.calls.some((c) => c.action === 'write' && c.text.includes('本地新增')),
+  )
+  await page.evaluate(() => {
+    window.holdPlan = false
+    window.syncFiles = [{ path: '笔记.md', kind: 'conflict', local: '本地新增', remote: '另一台电脑' }]
+    window.resumePlan()
+  })
+  await toast.waitFor({ state: 'detached' })
+  assert.equal((await calls()).includes('apply'), false)
+  await page.clock.fastForward(3500)
+  await page.getByRole('button', { name: /有待确认的文件/ }).waitFor()
+  assert.equal((await calls()).filter((c) => c === 'plan').length, 2)
+  assert.equal((await calls()).includes('apply'), false)
+  assert.match(await page.locator('.ProseMirror h1').innerText(), /本地新增/)
+  await indicator.click()
+  await by('查看待确认的文件').click()
+  assert.equal(await page.getByLabel('解决冲突 笔记.md').inputValue(), 'both')
+  await page.getByLabel('解决冲突 笔记.md').selectOption('remote')
+  await page.keyboard.press('Escape')
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' 第二次修改')
+  await page.evaluate(
+    () =>
+      (window.syncFiles = [{ path: '笔记.md', kind: 'conflict', local: '第二次修改', remote: '另一台电脑' }]),
+  )
+  await page.clock.fastForward(950)
+  await page.clock.fastForward(3400)
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'plan').length === 3)
+  await indicator.click()
+  await by('查看待确认的文件').click()
+  assert.equal(await page.locator('.sync-diff pre').first().innerText(), '第二次修改')
+  assert.equal(await page.getByLabel('解决冲突 笔记.md').inputValue(), 'both')
+  await by('确认并同步').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal((await calls()).filter((c) => c === 'apply').length, 1)
+  assert.equal(
+    await page.evaluate(() => window.calls.find((c) => c.sync?.op === 'apply').sync.choices['笔记.md']),
+    'both',
+  )
+})
+
+test('GitHub opening notice ends on success and stays out of subsequent background checks', async (t) => {
+  const { page, calls } = await openSyncSpace(t, { upToDate: true })
+  await page.locator('.opening-sync').waitFor()
+  await page.evaluate(() => {
+    window.resumePlan()
+    window.resumePlan = null
+  })
+  await page.locator('.opening-sync').waitFor({ state: 'detached' })
+  await page.evaluate(() => window.dispatchEvent(new Event('znote:wake')))
+  await page.waitForFunction(() => !!window.resumePlan)
+  assert.equal(await page.locator('.opening-sync').count(), 0)
+  await page.evaluate(() => window.resumePlan())
+  assert.equal((await calls()).includes('apply'), false)
+})
+test('GitHub paused spaces skip opening sync and offline spaces remain editable', async (t) => {
+  const { page, calls } = await openSyncSpace(t, { paused: true })
+  await page.clock.fastForward(3500)
+  assert.equal((await calls()).includes('plan'), false)
+  assert.equal(await page.locator('.opening-sync').count(), 0)
+  const offline = await openSyncSpace(t, { offline: true })
+  await offline.page.getByRole('button', { name: /同步未完成/ }).waitFor()
+  assert.equal(await offline.page.locator('.opening-sync').count(), 0)
+  await offline.page.locator('.ProseMirror h1').click()
+  await offline.page.keyboard.insertText('离线编辑')
+  assert.match(await offline.page.locator('.ProseMirror h1').innerText(), /离线编辑/)
+})
+
+test('GitHub review rechecks an edit made just before opening the conflict dialog', async (t) => {
+  const { page, by } = await openSyncSpace(t)
+  await page.waitForFunction(() => !!window.resumePlan)
+  await page.evaluate(() => {
+    window.holdPlan = false
+    window.resumePlan()
+  })
+  await page.getByRole('button', { name: /GitHub 同步 · 已同步/ }).waitFor()
+  await page.evaluate(() => {
+    window.syncFiles = [{ path: '笔记.md', kind: 'conflict', local: '上次的修改', remote: '远端版本' }]
+    window.dispatchEvent(new Event('znote:wake'))
+  })
+  await page.getByRole('button', { name: /有待确认的文件/ }).waitFor()
+  await page.locator('.ProseMirror h1').click()
+  await page.keyboard.insertText('新增内容')
+  await page.evaluate(() => {
+    window.syncFiles = [{ path: '笔记.md', kind: 'conflict', local: '新增内容', remote: '远端版本' }]
+    document.querySelector('.sync-button > button').click()
+  })
+  await by('查看待确认的文件').click()
+  assert.equal(await page.locator('.sync-diff pre').first().textContent(), '新增内容')
+  const last = await page.evaluate(() =>
+    window.calls
+      .filter((c) => c.action === 'write' || c.action === 'sync')
+      .slice(-2)
+      .map((c) => c.sync?.op || c.action),
+  )
+  assert.deepEqual(last, ['write', 'plan'])
 })

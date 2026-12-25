@@ -47,13 +47,41 @@ func (e *engine) describe(p, h string) string {
 	if !text(p, b) {
 		return fmt.Sprintf("附件 · %d 字节", len(b))
 	}
-	if len(b) > 4096 {
-		return string(b[:4096]) + "…"
-	}
 	if len(b) == 0 {
 		return "空白笔记"
 	}
 	return string(b)
+}
+
+// Long notes often share pages of identical text. Center both previews on
+// the first difference, keeping their boundaries on complete UTF-8 characters.
+func conflictPreview(local, remote string) (string, string) {
+	const limit = 4096
+	if len(local) <= limit && len(remote) <= limit {
+		return local, remote
+	}
+	diff := 0
+	for diff < len(local) && diff < len(remote) && local[diff] == remote[diff] {
+		diff++
+	}
+	start := max(0, diff-80)
+	for start > 0 && !utf8.RuneStart(local[start]) {
+		start--
+	}
+	excerpt := func(s string) string {
+		if start > 0 {
+			s = "…" + s[start:]
+		}
+		if len(s) <= limit {
+			return s
+		}
+		end := limit
+		for !utf8.RuneStart(s[end]) {
+			end--
+		}
+		return s[:end] + "…"
+	}
+	return excerpt(local), excerpt(remote)
 }
 
 // Git's three-way text merge runs on private copies. Conflict markers are
@@ -153,8 +181,7 @@ func (e *engine) prepare(c config, h, r string, first bool) (*plan, error) {
 			item.Kind = "merge"
 			if target == "" {
 				item.Kind = "conflict"
-				item.Local = e.describe(name, l)
-				item.Remote = e.describe(name, v)
+				item.Local, item.Remote = conflictPreview(e.describe(name, l), e.describe(name, v))
 			}
 		}
 		if target != "" {

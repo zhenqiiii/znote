@@ -39,7 +39,7 @@ internal static class WorkspaceSync
         return path;
     }
 
-    public static async Task<JsonElement> Run(JsonElement request, string root, string settings)
+    public static async Task<JsonElement> Run(JsonElement request, string root, string settings, string? cloneId = null)
     {
         var info = new ProcessStartInfo(Tool(settings))
         {
@@ -48,6 +48,7 @@ internal static class WorkspaceSync
             StandardInputEncoding = new UTF8Encoding(false),
             ArgumentList = { root, settings }
         };
+        if (cloneId != null) info.ArgumentList.Add(cloneId);
         using var process = Process.Start(info) ?? throw new IOException("无法启动同步工具。");
         await process.StandardInput.WriteAsync(request.GetRawText());
         process.StandardInput.Close();

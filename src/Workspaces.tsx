@@ -246,7 +246,7 @@ export function WorkspaceMenu({
             </button>
           )}
           {clone && (
-            <button className="clone-space" onClick={clone} title="选择空文件夹，再填写 GitHub 仓库地址">
+            <button className="clone-space" onClick={clone} title="填写仓库地址，选择本地保存位置">
               <Download />从 GitHub 克隆…
             </button>
           )}

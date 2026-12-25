@@ -223,6 +223,7 @@ import WebKit
     private(set) var window: NSWindow!
     private(set) var web: NoteWebView!
     private(set) var folder: Folder?
+    private var cloneLocation: (parent: URL, id: String)?
     private var watcher: FolderWatch?
     private let printing = PrintJob()
     private var notes = OpenNotes()
@@ -330,6 +331,7 @@ import WebKit
         let paths = try data.remember(opened.root.path, sample: isSample, restoring: restoring)
         let sensitive = try? opened.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
         folder = opened
+        cloneLocation = nil
         drop = nil
         window?.title = opened.root.lastPathComponent + " · Znote"
         owner.refreshSpaces(except: self)
@@ -398,6 +400,30 @@ import WebKit
                 }
                 try data.saveState(patch)
                 reply(true, nil)
+            case "clone":
+                guard let location = cloneLocation, req["token"] as? String == token,
+                      req["path"] as? String == location.parent.path,
+                      let sync = req["sync"] as? Payload else { throw NoteError("请重新选择保存位置。") }
+                let settings = data.directory
+                let request = try JSONSerialization.data(withJSONObject: sync)
+                let cancel = sync["op"] as? String == "cancel"
+                if cancel { cloneLocation = nil }
+                DispatchQueue.global(qos: .utility).async {
+                    do {
+                        let result = try WorkspaceSync.run(request, root: location.parent, settings: settings,
+                                                           cloneID: location.id)
+                        DispatchQueue.main.async {
+                            do {
+                                if let error = result["error"] as? String { throw NoteError(error) }
+                                guard !cancel else { reply(true, nil); return }
+                                guard self.cloneLocation?.id == location.id else { throw NoteError("保存位置已改变。") }
+                                if let target = result["destination"] as? String {
+                                    reply(try self.switchTo(URL(fileURLWithPath: target, isDirectory: true)), nil)
+                                } else { reply(result, nil) }
+                            } catch { reply(nil, error.localizedDescription) }
+                        }
+                    } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+                }
             case "sync":
                 guard let opened = folder, req["token"] as? String == token,
                       let sync = req["sync"] as? Payload, let operation = sync["op"] as? String,
@@ -468,7 +494,7 @@ import WebKit
                     do { reply(try switchTo(target), nil) }
                     catch { throw NoteError("无法打开这个目录，请检查位置或访问权限。") }
                 }
-            case "pick", "newWindow":
+            case "pick", "newWindow", "clonePick":
                 if action == "newWindow" {
                     guard req["token"] as? String == token else { throw NoteError("已切换笔记空间。") }
                     if let path = req["path"] as? String, !path.isEmpty {
@@ -481,9 +507,17 @@ import WebKit
                 picker.canChooseFiles = false
                 picker.canChooseDirectories = true
                 picker.canCreateDirectories = true
-                picker.prompt = "打开文件夹"
+                picker.prompt = action == "clonePick" ? "选择位置" : "打开文件夹"
+                if action == "clonePick" {
+                    guard req["token"] as? String == token else { throw NoteError("已切换笔记空间。") }
+                    picker.message = "选择保存位置，Znote 会在这里新建仓库文件夹。"
+                }
                 guard picker.runModal() == .OK, let url = picker.url else { reply(NSNull(), nil); return }
-                if action == "newWindow" {
+                if action == "clonePick" {
+                    let parent = url.resolvingSymlinksInPath().standardizedFileURL
+                    cloneLocation = (parent, cloneLocation?.id ?? UUID().uuidString.replacingOccurrences(of: "-", with: ""))
+                    reply(parent.path, nil)
+                } else if action == "newWindow" {
                     try owner.openWindow(url)
                     reply(true, nil)
                 } else { reply(try switchTo(url), nil) }

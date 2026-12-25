@@ -16,7 +16,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Menu, Modal, Tool } from './ui'
-import type { WorkspaceSync, Choice, Change } from './workspaceSync'
+import type { WorkspaceSync, Choice, Change, Config } from './workspaceSync'
 
 const labels = {
   upload: '上传',
@@ -101,7 +101,7 @@ export function SyncIndicator({ sync: s }: { sync: WorkspaceSync }) {
   )
 }
 
-function FileChange({ s, change: c }: { s: WorkspaceSync; change: Change }) {
+export function FileChange({ s, change: c }: { s?: WorkspaceSync; change: Change }) {
   const Icon = icons[c.kind]
   return (
     <div className="sync-file">
@@ -110,7 +110,7 @@ function FileChange({ s, change: c }: { s: WorkspaceSync; change: Change }) {
         <span>{c.path}</span>
         <small>{labels[c.kind]}</small>
       </div>
-      {c.kind === 'conflict' && (
+      {s && c.kind === 'conflict' && (
         <>
           <div className="sync-diff">
             <div>
@@ -138,6 +138,94 @@ function FileChange({ s, change: c }: { s: WorkspaceSync; change: Change }) {
   )
 }
 
+export function SyncOptions({
+  draft,
+  draw,
+  connected = false,
+}: {
+  draft: Config
+  draw: () => void
+  connected?: boolean
+}) {
+  return (
+    <>
+      {' '}
+      <div className="sync-row">
+        <label>
+          分支
+          <input
+            readOnly={connected}
+            required
+            aria-label="同步分支"
+            value={draft.branch}
+            onChange={(e) => {
+              draft.branch = e.target.value
+              draw()
+            }}
+          />
+        </label>
+        <label>
+          自动同步
+          <select
+            aria-label="自动同步"
+            value={draft.paused ? 'off' : 'on'}
+            onChange={(e) => {
+              draft.paused = e.target.value === 'off'
+              draw()
+            }}
+          >
+            <option value="on">开启</option>
+            <option value="off">仅手动</option>
+          </select>
+        </label>
+      </div>
+      {!draft.paused && (
+        <>
+          <div className="sync-row">
+            <label>
+              停止编辑后
+              <select
+                aria-label="停止编辑后"
+                value={draft.idle}
+                onChange={(e) => {
+                  draft.idle = Number(e.target.value)
+                  draw()
+                }}
+              >
+                {[1, 3, 5, 10, 15, 30, 60].map((n) => (
+                  <option key={n} value={n}>
+                    {n} 分钟
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              定时检查
+              <select
+                aria-label="定时检查"
+                value={draft.interval}
+                onChange={(e) => {
+                  draft.interval = Number(e.target.value)
+                  draw()
+                }}
+              >
+                {[5, 10, 15, 30, 60, 120].map((n) => (
+                  <option key={n} value={n}>
+                    {n} 分钟
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p>
+            停笔 {draft.idle} 分钟且有修改时同步。每次同步成功后，重新计时 {draft.interval} 分钟。
+          </p>
+        </>
+      )}
+    </>
+  )
+}
+
 export function SyncDialog({ sync: s, name }: { sync: WorkspaceSync; name: string }) {
   const [, draw] = useReducer((v) => v + 1, 0)
   const draft = s.draft
@@ -151,9 +239,7 @@ export function SyncDialog({ sync: s, name }: { sync: WorkspaceSync; name: strin
         ? '确认同步内容'
         : mode === 'disconnect'
           ? '断开同步？'
-          : s.cloning && !s.enabled
-            ? '从 GitHub 克隆'
-            : 'GitHub 同步'
+          : 'GitHub 同步'
   const preview = s.review
   return (
     <Modal key={mode} title={title} close={close} busy={s.busy}>
@@ -202,6 +288,11 @@ export function SyncDialog({ sync: s, name }: { sync: WorkspaceSync; name: strin
                 ? '共 ' + preview.changes.length + ' 个文件。请检查上传、下载和删除的内容。'
                 : '两端文件一致。'}
             </p>
+            {preview.changes.some((c) => c.kind === 'conflict') && (
+              <p>
+                同一文件在两端都有改动。选择「保留两边的内容」会保留本地文件，另存仓库版本。如果一端已删除，会保留另一端的文件。
+              </p>
+            )}
             {!!preview.changes.length && (
               <div className="sync-list">
                 {preview.changes.map((c) => (
@@ -253,85 +344,8 @@ export function SyncDialog({ sync: s, name }: { sync: WorkspaceSync; name: strin
                 }}
               />
               {!s.enabled && <p>推荐私有仓库。支持 HTTPS 和 SSH，请勿填写密码或令牌。</p>}
-              <div className="sync-row">
-                <label>
-                  分支
-                  <input
-                    readOnly={s.enabled}
-                    required
-                    aria-label="同步分支"
-                    value={draft.branch}
-                    onChange={(e) => {
-                      draft.branch = e.target.value
-                      draw()
-                    }}
-                  />
-                </label>
-                <label>
-                  自动同步
-                  <select
-                    aria-label="自动同步"
-                    value={draft.paused ? 'off' : 'on'}
-                    onChange={(e) => {
-                      draft.paused = e.target.value === 'off'
-                      draw()
-                    }}
-                  >
-                    <option value="on">开启</option>
-                    <option value="off">仅手动</option>
-                  </select>
-                </label>
-              </div>
-              {!draft.paused && (
-                <>
-                  <div className="sync-row">
-                    <label>
-                      停止编辑后
-                      <select
-                        aria-label="停止编辑后"
-                        value={draft.idle}
-                        onChange={(e) => {
-                          draft.idle = Number(e.target.value)
-                          draw()
-                        }}
-                      >
-                        {[1, 3, 5, 10, 15, 30, 60].map((n) => (
-                          <option key={n} value={n}>
-                            {n} 分钟
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      定时检查
-                      <select
-                        aria-label="定时检查"
-                        value={draft.interval}
-                        onChange={(e) => {
-                          draft.interval = Number(e.target.value)
-                          draw()
-                        }}
-                      >
-                        {[5, 10, 15, 30, 60, 120].map((n) => (
-                          <option key={n} value={n}>
-                            {n} 分钟
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <p>
-                    停笔 {draft.idle} 分钟且有修改时同步。每次同步成功后，重新计时 {draft.interval} 分钟。
-                  </p>
-                </>
-              )}
-              {s.enabled ? (
-                <p>{status(s)}</p>
-              ) : (
-                <p>
-                  {s.cloning ? '请使用空目录。' : ''}预览会初始化或读取本地 Git，确认前不会上传或改写笔记。
-                </p>
-              )}
+              <SyncOptions draft={draft} draw={draw} connected={s.enabled} />
+              {s.enabled ? <p>{status(s)}</p> : <p>预览会初始化或读取本地 Git，确认前不会上传或改写笔记。</p>}
             </fieldset>
             <footer>
               {s.enabled && (

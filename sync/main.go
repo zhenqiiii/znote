@@ -50,11 +50,12 @@ type request struct {
 }
 type response struct {
 	state
-	Plan      *plan    `json:"plan,omitempty"`
-	Suggested *config  `json:"suggested,omitempty"`
-	Changed   []string `json:"changed,omitempty"`
-	Deleted   []string `json:"deleted,omitempty"`
-	Error     string   `json:"error,omitempty"`
+	Destination string   `json:"destination,omitempty"`
+	Plan        *plan    `json:"plan,omitempty"`
+	Suggested   *config  `json:"suggested,omitempty"`
+	Changed     []string `json:"changed,omitempty"`
+	Deleted     []string `json:"deleted,omitempty"`
+	Error       string   `json:"error,omitempty"`
 }
 
 func (e *engine) read(name string, out any) error {
@@ -363,7 +364,7 @@ func (e *engine) execute(req request, result *response) error {
 			return err
 		}
 		if req.Clone && (head != "" || remote == "") {
-			return errors.New("请选择空文件夹并确认远端分支已有笔记。")
+			return errors.New("请确认所选仓库和分支已有提交。空仓库可在本地笔记空间的「同步设置」中连接。")
 		}
 		if !first && head == remote && len(p.Changes) == 0 {
 			e.state.Remote = head
@@ -386,19 +387,28 @@ func (e *engine) handle(req request) response {
 	r.state = e.state
 	return r
 }
-func main() {
-	if len(os.Args) != 3 {
-		return
-	}
-	root := filepath.Clean(os.Args[1])
+func syncDirectory(root, settings string) string {
 	key := root
 	if runtime.GOOS == "windows" {
 		key = strings.ToLower(key)
 	}
-	e := engine{root: root, dir: filepath.Join(os.Args[2], "sync", digest(key))}
+	return filepath.Join(settings, "sync", digest(key))
+}
+
+func main() {
+	if len(os.Args) != 3 && len(os.Args) != 4 {
+		return
+	}
+	root, settings := filepath.Clean(os.Args[1]), os.Args[2]
 	var req request
 	if json.NewDecoder(io.LimitReader(os.Stdin, 4<<20)).Decode(&req) != nil {
 		return
 	}
-	json.NewEncoder(os.Stdout).Encode(e.handle(req))
+	out := json.NewEncoder(os.Stdout)
+	if len(os.Args) == 4 {
+		out.Encode(runClone(root, settings, os.Args[3], req, nil))
+		return
+	}
+	e := engine{root: root, dir: syncDirectory(root, settings)}
+	out.Encode(e.handle(req))
 }

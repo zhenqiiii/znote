@@ -13,7 +13,7 @@ export type Change = {
   local?: string
   remote?: string
 }
-type Plan = { id: string; history: number; changes: Change[] }
+export type Plan = { id: string; history: number; changes: Change[] }
 type Snapshot = {
   config?: Config
   head?: string
@@ -37,6 +37,7 @@ export class WorkspaceSync {
   private stopped = false
   private leaving = false
   private requested = false
+  private firstCheck = false
   private loading = true
   private retryAt = 0
   state: Snapshot = {}
@@ -46,7 +47,6 @@ export class WorkspaceSync {
   review?: Plan
   choices: Record<string, Choice> = {}
   draft = { ...defaults }
-  cloning = false
 
   constructor(
     private session: Session,
@@ -58,6 +58,9 @@ export class WorkspaceSync {
 
   get pending() {
     return !!this.clock.edited || this.state.head !== this.state.remote
+  }
+  get opening() {
+    return this.firstCheck && this.busy && !this.mode
   }
   get enabled() {
     return !!this.state.config
@@ -109,10 +112,24 @@ export class WorkspaceSync {
     }
   }
 
+  // Recheck a stale plan after a short pause, not on every auto-save.
+  private recheck() {
+    this.requested = true
+    this.retryAt = Date.now() + 1500
+  }
   private edit = () => {
     if (!this.enabled || this.stopped) return
     const first = !this.pending
     this.clock.edit(Date.now())
+    // A dismissed conflict can go stale while the user keeps writing.
+    if (this.review && !this.mode) {
+      this.review = undefined
+      this.choices = {}
+      this.recheck()
+      this.draw()
+      return
+    }
+    if (this.requested) this.recheck()
     if (first) this.draw()
   }
   private changed = () => {
@@ -124,21 +141,21 @@ export class WorkspaceSync {
     if (this.busy || now - this.clock.last < 2000) this.clock.observed = now
     else this.edit()
   }
-  start(clone: boolean) {
+  start() {
     this.stopped = false
     const start = async () => {
       try {
         await this.send('status')
         if (this.state.config) this.draft = { ...this.state.config }
-        this.requested = true
+        this.firstCheck = !!this.state.config && !this.state.config.paused
+        this.requested = this.firstCheck
       } catch (e) {
         this.error = errorText(e)
       }
       if (this.stopped) return
       this.loading = false
       this.draw()
-      if (clone) this.open(true)
-      else this.tick()
+      this.tick()
     }
     void start()
     const resume = () => {
@@ -169,6 +186,10 @@ export class WorkspaceSync {
     }
   }
 
+  // Status may arrive before the window has finished restoring all tabs.
+  onReady() {
+    if (this.firstCheck) this.tick()
+  }
   private blocked() {
     return (
       this.guard.current ||
@@ -229,6 +250,18 @@ export class WorkspaceSync {
       const before = this.clock.revision
       const { plan, last } = await this.send('plan', { manual })
       if (this.leaving) return
+      // An edit may already have auto-saved while Git was fetching. In that
+      // case dirty is false, but neither the plan nor its conflict preview
+      // describes the current notes. Recompare before applying any changes.
+      if (
+        before !== this.clock.revision ||
+        this.blocked() ||
+        (document.querySelector('dialog[open]') && !this.mode)
+      ) {
+        this.recheck()
+        if (manual) throw Error('正在编辑或处理文件，已暂缓本次同步。')
+        return
+      }
       if (!plan) {
         this.clock.success(last || Date.now(), before)
         if (manual) {
@@ -242,17 +275,16 @@ export class WorkspaceSync {
         this.present(plan)
         if (!manual) {
           this.mode = undefined
-          this.notify('同步需要确认，请打开「同步设置」查看文件。')
+          this.notify('有文件需要确认。点击右下角的云朵查看两边的改动。')
         }
-        return
-      }
-      if (this.blocked() || (document.querySelector('dialog[open]') && !this.mode)) {
-        this.requested = true
-        if (manual) throw Error('正在编辑或处理文件，已暂缓本次同步。')
         return
       }
       await this.apply(plan, {}, manual)
     }, true)
+    if (this.firstCheck && !this.stopped) {
+      this.firstCheck = false
+      if (this.error) this.notify('同步未完成，仍可在本地编辑。点击云朵查看原因。')
+    }
   }
 
   private present(plan: Plan) {
@@ -302,20 +334,24 @@ export class WorkspaceSync {
     }
   }
 
-  open(clone = false) {
-    if (this.loading) return
-    if (this.review) {
-      this.mode = 'review'
-      this.draw()
-      return
-    }
+  private reopenReview() {
+    if (!this.review) return false
+    if (this.blocked()) {
+      // The user may click the cloud before the next auto-save.
+      this.review = undefined
+      this.mode = 'settings'
+      void this.exchange('manual')
+    } else this.show('review')
+    return true
+  }
+  open() {
+    if (this.loading || this.reopenReview()) return
     this.mode = 'settings'
     if (this.enabled) {
       this.draft = { ...this.state.config! }
       this.draw()
       return
     }
-    this.cloning = clone
     this.draft = { ...defaults }
     void this.job(async () => {
       const { suggested } = await this.send('suggest')
@@ -338,18 +374,14 @@ export class WorkspaceSync {
     this.draw()
   }
   manual() {
-    if (this.review) {
-      this.show('review')
-      return
-    }
-    void this.exchange('manual')
+    if (!this.reopenReview()) void this.exchange('manual')
   }
   async preview() {
     await this.job(async () => {
       if (!(await this.saved())) throw Error('有未保存的修改，请先完成编辑。')
       this.draft.url = this.draft.url.trim()
       this.draft.branch = this.draft.branch.trim()
-      const r = await this.send('preview', { config: this.draft, clone: this.cloning })
+      const r = await this.send('preview', { config: this.draft })
       if (r.plan) this.present(r.plan)
     })
   }

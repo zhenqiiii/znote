@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var options = config{URL: "https://github.com/example/notes.git", Branch: "main", Idle: 5, Interval: 30}
@@ -174,6 +175,18 @@ func TestConcurrentChangesAndConflicts(t *testing.T) {
 	a.sync(t, "plan")
 	a.get(t, "文档.md", "edited")
 }
+func TestConflictPreview(t *testing.T) {
+	prefix, suffix := strings.Repeat("共用段落\n", 800), strings.Repeat("后面的文字", 800)
+	a, b := conflictPreview(prefix+"本地编辑"+suffix, prefix+"远端编辑"+suffix)
+	if !strings.Contains(a, "本地编辑") || !strings.Contains(b, "远端编辑") || !utf8.ValidString(a+b) || len(a) > 4100 || len(b) > 4100 {
+		t.Fatal("preview must include the differing text without cutting a UTF-8 character")
+	}
+	a, b = conflictPreview(prefix, prefix+"最新一行")
+	if !strings.HasPrefix(a, "…") || !strings.HasSuffix(b, "最新一行") {
+		t.Fatal("missing appended line")
+	}
+}
+
 func TestOfflineAndRace(t *testing.T) {
 	a, b, remote := devices(t)
 	a.put(t, "note.md", "first")

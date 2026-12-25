@@ -152,3 +152,53 @@ dialog:has(.sync-diff) {
     max-height: 49vh;
   }
 }
+
+.clone-form fieldset > p {
+  margin: 4px 0 16px;
+}
+.clone-form summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.clone-form summary small {
+  margin-left: 6px;
+}
+#clone-parent {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  margin: 7px 0;
+}
+#clone-parent svg,
+#clone-parent b {
+  color: var(--accent);
+  flex: none;
+  font-weight: 500;
+}
+#clone-parent span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.clone-path {
+  user-select: text;
+}
+.opening-sync {
+  left: auto;
+  right: 16px;
+  transform: none;
+  pointer-events: none;
+  padding: 10px 14px;
+  max-width: calc(100vw - 32px);
+}
+.opening-sync span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
