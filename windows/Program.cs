@@ -925,10 +925,13 @@ internal sealed class MainWindow : Form
             """);
         await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", hover);
         await WaitFor("getComputedStyle(document.querySelector('.ProseMirror h1'), '::before').content.includes('H1')");
-        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
-            """{"type":"rawKeyDown","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
-        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
-            """{"type":"keyUp","key":"Enter","code":"Enter","windowsVirtualKeyCode":13}""");
+        async Task Press(string key, string code, int windowsVirtualKeyCode, int modifiers = 0)
+        {
+            foreach (var type in new[] { "rawKeyDown", "keyUp" })
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                    JsonSerializer.Serialize(new { type, key, code, windowsVirtualKeyCode, modifiers }));
+        }
+        await Press("Enter", "Enter", 13);
         await WaitFor("!!document.querySelector('.ProseMirror p')");
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"》"}""");
         await WaitFor("!!document.querySelector('.ProseMirror blockquote p')");
@@ -946,6 +949,30 @@ internal sealed class MainWindow : Form
         var note = Directory.GetFiles(SamplePath, "lec3.md", SearchOption.AllDirectories).Single();
         if (titleLarger != "true" || File.ReadAllText(note).ReplaceLineEndings("\n") != "# lec3\n\n> 正文")
             throw new IOException("新笔记的标题字号或引用保存格式不正确。");
+
+        var keys = Path.Combine(data, "Keys.md");
+        File.WriteAllText(keys, "#### 标题正文\n\n1. 第一项");
+        OpenFiles([keys]);
+        await WaitFor("!!document.querySelector('.ProseMirror h4') && !document.querySelector('.busy')");
+        await core.ExecuteScriptAsync("""
+            document.querySelector('.ProseMirror').focus();
+            getSelection().collapse(document.querySelector('.ProseMirror h4').firstChild, 2);
+            """);
+        await Press("Enter", "Enter", 13);
+        await WaitFor("document.querySelector('.ProseMirror h4 + p')?.textContent==='正文'");
+        await Press("l", "KeyL", 76, 2); // Ctrl+L
+        await WaitFor("!!document.querySelector('.ProseMirror h4 + ul input[type=checkbox]')");
+        await core.ExecuteScriptAsync("getSelection().collapse(document.querySelector('.ProseMirror ol p').firstChild, 3)");
+        await Press("Enter", "Enter", 13, 8); // Shift+Enter
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"补充"}""");
+        await Press("Enter", "Enter", 13);
+        await Press("Enter", "Enter", 13);
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"第三项"}""");
+        await WaitFor("document.querySelector('.ProseMirror ol li:nth-child(3)')?.textContent==='第三项'");
+        await core.ExecuteScriptAsync("window.znoteCommand('w')");
+        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3' && !document.querySelector('.busy')");
+        if (File.ReadAllText(keys).ReplaceLineEndings("\n") != "#### 标题\n\n- [ ] 正文\n\n1. 第一项<br>补充\n2. \n3. 第三项")
+            throw new IOException("标题、待办清单或有序列表的保存格式不正确。");
     }
 
     private async Task TestBlankWindow()

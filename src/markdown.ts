@@ -2,6 +2,8 @@ import { richSearch } from './search'
 import { Editor, Extension, InputRule, Mark, wrappingInputRule } from '@tiptap/core'
 import { splitBlockAs } from '@tiptap/pm/commands'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { canSplit } from '@tiptap/pm/transform'
+import { HardBreak } from '@tiptap/extension-hard-break'
 import StarterKit from '@tiptap/starter-kit'
 import { NoteLexer, noteMarkdown } from './noteLexer'
 import {
@@ -259,13 +261,47 @@ const chineseQuote = Extension.create({
   },
 })
 
+// A physical newline can end a heading or start a new Markdown list item.
+// Keep explicit breaks in those blocks inline, even at the start of a line.
+const noteBreak = HardBreak.extend({
+  renderMarkdown: (_node, _helpers, ctx) => (ctx.level > 0 || ctx.parentType === 'heading' ? '<br>' : '  \n'),
+})
+
+function breakTextBlock(editor: Editor, soft: boolean) {
+  const { state, view } = editor
+  const {
+    selection,
+    schema: { nodes },
+  } = state
+  const { $from, $to } = selection
+  if (!(selection instanceof TextSelection) || !$from.sameParent($to)) return false
+  const heading = $from.parent.type === nodes.heading
+  if (!heading && $from.parent.type !== nodes.paragraph) return false
+
+  if ($from.depth >= 3 && $from.node(-2).type === nodes.orderedList) {
+    if (soft) return editor.commands.setHardBreak()
+    if (!heading && $from.parent.content.size) return editor.commands.splitListItem('listItem')
+    // The default list command lifts empty items out of their list. Keep the
+    // same nesting depth and start the next item with a regular paragraph.
+    const tr = state.tr.deleteSelection()
+    const types = [null, { type: nodes.paragraph }]
+    if (!canSplit(tr.doc, tr.selection.from, 2, types)) return false
+    view.dispatch(tr.split(tr.selection.from, 2, types).scrollIntoView())
+    return true
+  }
+  if (!soft && heading && $from.parentOffset > 0 && $to.parentOffset < $to.parent.content.size) {
+    return splitBlockAs(() => ({ type: nodes.paragraph }))(state, view.dispatch)
+  }
+  return false
+}
+
 // A new note can also start with body text, a list or a quote.
 const blockMarkers = [bulletListInputRegex, orderedListInputRegex, taskInputRegex, /^\s*>\s$/]
-const titleShortcuts = Extension.create<{ startWithTitle: boolean }>({
-  name: 'titleShortcuts',
+const editingShortcuts = Extension.create<{ startWithTitle: boolean }>({
+  name: 'editingShortcuts',
+  priority: 110,
   addKeyboardShortcuts() {
     const { editor } = this
-    const splitHeading = splitBlockAs(() => ({ type: editor.schema.nodes.paragraph }))
     const inInitialTitle = () => {
       const { doc, selection } = editor.state
       return (
@@ -280,17 +316,10 @@ const titleShortcuts = Extension.create<{ startWithTitle: boolean }>({
     return {
       Enter: () => {
         if (inInitialTitle() && editor.isEmpty) return editor.commands.setParagraph()
-        const { selection } = editor.state
-        const { $from, $to } = selection
-        return (
-          selection instanceof TextSelection &&
-          $from.parent.type === editor.schema.nodes.heading &&
-          $from.sameParent($to) &&
-          $from.parentOffset > 0 &&
-          $to.parentOffset < $to.parent.content.size &&
-          splitHeading(editor.state, editor.view.dispatch)
-        )
+        return breakTextBlock(editor, false)
       },
+      'Shift-Enter': () => breakTextBlock(editor, true),
+      'Mod-l': () => !editor.isActive('codeBlock') && editor.commands.toggleTaskList(),
       Space: () => {
         if (inInitialTitle() && blockMarkers.some((re) => re.test(editor.state.doc.textContent + ' ')))
           editor.commands.setParagraph()
@@ -305,14 +334,16 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
   const { header, body } = splitNote(doc.text)
   const trailing = body.endsWith('\n') ? '\n' : ''
   const startWithTitle = doc.startWithTitle && !doc.text
-  return new Editor({
+  const editor = new Editor({
     element,
     extensions: [
       StarterKit.configure({
+        hardBreak: false,
         link: { openOnClick: false, autolink: false, enableClickSelection: true },
         trailingNode: false,
       }),
-      titleShortcuts.configure({ startWithTitle }),
+      noteBreak,
+      editingShortcuts.configure({ startWithTitle }),
       chineseQuote,
       formulaNode(true),
       formulaNode(false),
@@ -335,6 +366,16 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
     contentType: 'markdown',
     editorProps: {
       attributes: { class: 'paper', spellcheck: 'false', 'aria-label': '笔记正文' },
+      handleDOMEvents: {
+        // WebKit can deliver a paragraph break without a keydown just after IME input.
+        beforeinput(view, event): boolean {
+          if (event.isComposing || view.composing || !event.cancelable) return false
+          if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return false
+          if (!breakTextBlock(editor, event.inputType === 'insertLineBreak')) return false
+          event.preventDefault()
+          return true
+        },
+      },
       handleKeyDown(view, event) {
         // Cmd+arrow at a line boundary must not select an adjacent image.
         const { empty, $head } = view.state.selection
@@ -370,4 +411,5 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       })
     },
   })
+  return editor
 }

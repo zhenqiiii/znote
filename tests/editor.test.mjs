@@ -2310,6 +2310,134 @@ test('Shift+Enter stays in the heading and Enter replaces a selection with a par
   assert.equal(await editor.locator('h2 + p').textContent(), '正文')
 })
 
+test('Enter always splits numbered items at the cursor, including empty items, and Backspace exits', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '4. 前半后半')
+  await page.reload()
+  const items = editor.locator('ol > li > p')
+  await items.first().evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, 2)
+  })
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await items.allTextContents(), ['前半', '后半'])
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半'])
+  await page.keyboard.press(apple ? 'Meta+ArrowRight' : 'End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('末项')
+  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '', '末项'])
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.insertText('正文')
+  await save()
+  assert.equal(await raw(travel), '4. 前半\n5. \n6. 后半\n7. \n8. 末项\n\n正文')
+  await page.reload()
+  await editor.locator('ol + p').waitFor()
+  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '', '末项'])
+})
+
+test('Shift+Enter stays in a numbered item and Enter continues at the same nested level', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '1. 外层\n   1. 子项\n2. 下一节')
+  await page.reload()
+  const nested = editor.locator('ol ol > li')
+  await nested.locator('p').evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, 1)
+  })
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.insertText('换行')
+  assert.equal(await nested.locator('br').count(), 1)
+  assert.equal(await nested.locator('p').innerText(), '子\n换行项')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('四')
+  assert.deepEqual(await nested.allTextContents(), ['子换行', '', '', '四项'])
+  assert.equal(await editor.locator(':scope > ol > li').count(), 2)
+  await save()
+  await page.reload()
+  await nested.nth(3).waitFor()
+  assert.deepEqual(await nested.allTextContents(), ['子换行', '', '', '四项'])
+})
+
+test('leading and repeated Shift+Enter keep text that looks like numbering in the same item', async (t) => {
+  const { page, editor, by, raw, save } = await setup(t)
+  await raw(travel, '1. 内容\n2. 下项')
+  await page.reload()
+  await editor
+    .locator('li p')
+    .first()
+    .evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el.firstChild, 0)
+    })
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.insertText('2. ')
+  await save()
+  assert.equal(await raw(travel), '1. <br><br>2. 内容\n2. 下项')
+  await page.reload()
+  for (const view of [editor, page.locator('.preview')]) {
+    await view.locator('li').first().waitFor()
+    assert.deepEqual(await view.locator('ol > li').allTextContents(), ['2. 内容', '下项'])
+    assert.equal(await view.locator('li br').count(), 2)
+    if (view === editor) await by('阅读预览').click()
+  }
+})
+
+test('native paragraph input after IME commit follows the same numbered list rules', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '1. 第一项')
+  await page.reload()
+  await editor.locator('li p').evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, el.firstChild.length)
+  })
+  const input = (inputType, isComposing = false) =>
+    editor.evaluate((el, init) => el.dispatchEvent(new InputEvent('beforeinput', init)), {
+      bubbles: true,
+      cancelable: true,
+      inputType,
+      isComposing,
+    })
+  assert.equal(await input('insertParagraph', true), true)
+  assert.equal(await editor.locator('ol li').count(), 1)
+  assert.equal(await input('insertLineBreak'), false)
+  await page.keyboard.insertText('补充')
+  assert.equal(await input('insertParagraph'), false)
+  await page.keyboard.insertText('第二项')
+  assert.deepEqual(await editor.locator('ol li').allTextContents(), ['第一项补充', '第二项'])
+})
+
+test('Mod+L toggles task checkboxes in rich text and saves standard Markdown', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await page.keyboard.press(mod + 'l')
+  const boxes = editor.locator('input[type="checkbox"]')
+  assert.equal(await boxes.count(), 1)
+  await page.keyboard.insertText('整理笔记')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('复习')
+  await page.keyboard.press(mod + 'l')
+  assert.equal(await boxes.count(), 1)
+  assert.equal(await editor.locator('ul + p').textContent(), '复习')
+  await page.keyboard.press(mod + 'l')
+  assert.equal(await boxes.count(), 2)
+  await boxes.first().check()
+  await save()
+  await page.locator('.busy').waitFor({ state: 'detached' })
+  const name = await page.locator('.current-crumb b').textContent()
+  assert.equal(await raw('旅行手记/' + name), '- [x] 整理笔记\n- [ ] 复习')
+  await page.reload()
+  await boxes.nth(1).waitFor()
+  assert.ok(await boxes.first().isChecked())
+  assert.equal(await boxes.nth(1).isChecked(), false)
+})
+
 test('hover shows the heading level in the margin in both views without moving or editing text', async (t) => {
   const { page, by, raw } = await setup(t)
   const text = '# 一\n\n## 二\n\n### 三\n\n#### 代入法\n\n##### 五\n\n###### 六\n\n正文'
