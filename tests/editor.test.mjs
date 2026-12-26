@@ -2248,6 +2248,68 @@ test('new note title formatting respects a blank Enter, lists, quotes and explic
   }
 })
 
+test('Enter inside any heading moves the suffix into a paragraph and keeps it there after reopening', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const levels = [1, 2, 3, 4, 5, 6]
+  const titles = levels.map((level) => '#'.repeat(level) + ' 标题' + level)
+  await raw(travel, titles.map((title) => title + '后半段').join('\n\n'))
+  await page.reload()
+  for (const level of levels) {
+    const heading = editor.locator('h' + level)
+    await heading.evaluate((el) => {
+      el.parentElement.focus()
+      getSelection().collapse(el.firstChild, 3)
+    })
+    await page.keyboard.press('Enter')
+    assert.equal(await heading.evaluate((el) => el.nextElementSibling?.tagName), 'P')
+    await page.keyboard.insertText('接着写')
+  }
+  await save()
+  assert.equal(await raw(travel), titles.map((title) => title + '\n\n接着写后半段').join('\n\n'))
+  await page.reload()
+  await editor.locator('h6 + p').waitFor()
+  for (const level of levels) {
+    assert.equal(await editor.locator('h' + level + ' + p').textContent(), '接着写后半段')
+  }
+})
+
+test('splitting an H4 preserves inline formatting and can be undone in one step', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const original = '#### case2：**内侧折线**，操作后转到case3'
+  await raw(travel, original)
+  await page.reload()
+  const heading = editor.locator('h4')
+  await heading.evaluate((el) => {
+    el.parentElement.focus()
+    getSelection().collapse(el.firstChild, el.firstChild.length)
+  })
+  await page.keyboard.press('Enter')
+  assert.equal(await editor.locator('h4 + p strong').textContent(), '内侧折线')
+  await page.keyboard.press(mod + 'z')
+  assert.equal(await heading.textContent(), 'case2：内侧折线，操作后转到case3')
+  await save()
+  assert.equal(await raw(travel), original)
+})
+
+test('Shift+Enter stays in the heading and Enter replaces a selection with a paragraph break', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '### 章节说明\n\n## 标题分隔正文')
+  await page.reload()
+  await editor.locator('h3').evaluate((el) => {
+    el.parentElement.focus()
+    getSelection().collapse(el.firstChild, 2)
+  })
+  await page.keyboard.press('Shift+Enter')
+  assert.equal(await editor.locator('h3 br').count(), 1)
+  assert.equal(await editor.locator('h3').textContent(), '章节说明')
+  await editor
+    .locator('h2')
+    .evaluate((el) => getSelection().setBaseAndExtent(el.firstChild, 2, el.firstChild, 4))
+  await page.keyboard.press('Enter')
+  assert.equal(await editor.locator('h2').textContent(), '标题')
+  assert.equal(await editor.locator('h2 + p').textContent(), '正文')
+})
+
 test('hover shows the heading level in the margin in both views without moving or editing text', async (t) => {
   const { page, by, raw } = await setup(t)
   const text = '# 一\n\n## 二\n\n### 三\n\n#### 代入法\n\n##### 五\n\n###### 六\n\n正文'

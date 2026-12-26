@@ -1,6 +1,7 @@
 import { richSearch } from './search'
 import { Editor, Extension, InputRule, Mark, wrappingInputRule } from '@tiptap/core'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { splitBlockAs } from '@tiptap/pm/commands'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { NoteLexer, noteMarkdown } from './noteLexer'
 import {
@@ -260,13 +261,15 @@ const chineseQuote = Extension.create({
 
 // A new note can also start with body text, a list or a quote.
 const blockMarkers = [bulletListInputRegex, orderedListInputRegex, taskInputRegex, /^\s*>\s$/]
-const titleShortcuts = Extension.create({
+const titleShortcuts = Extension.create<{ startWithTitle: boolean }>({
   name: 'titleShortcuts',
   addKeyboardShortcuts() {
     const { editor } = this
-    const inTitle = () => {
+    const splitHeading = splitBlockAs(() => ({ type: editor.schema.nodes.paragraph }))
+    const inInitialTitle = () => {
       const { doc, selection } = editor.state
       return (
+        this.options.startWithTitle &&
         selection.empty &&
         doc.childCount === 1 &&
         doc.firstChild === selection.$head.parent &&
@@ -275,9 +278,21 @@ const titleShortcuts = Extension.create({
       )
     }
     return {
-      Enter: () => inTitle() && editor.isEmpty && editor.commands.setParagraph(),
+      Enter: () => {
+        if (inInitialTitle() && editor.isEmpty) return editor.commands.setParagraph()
+        const { selection } = editor.state
+        const { $from, $to } = selection
+        return (
+          selection instanceof TextSelection &&
+          $from.parent.type === editor.schema.nodes.heading &&
+          $from.sameParent($to) &&
+          $from.parentOffset > 0 &&
+          $to.parentOffset < $to.parent.content.size &&
+          splitHeading(editor.state, editor.view.dispatch)
+        )
+      },
       Space: () => {
-        if (inTitle() && blockMarkers.some((re) => re.test(editor.state.doc.textContent + ' ')))
+        if (inInitialTitle() && blockMarkers.some((re) => re.test(editor.state.doc.textContent + ' ')))
           editor.commands.setParagraph()
         // Let the editor's input rule consume the space and apply the requested format.
         return false
@@ -297,7 +312,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
         link: { openOnClick: false, autolink: false, enableClickSelection: true },
         trailingNode: false,
       }),
-      ...(startWithTitle ? [titleShortcuts] : []),
+      titleShortcuts.configure({ startWithTitle }),
       chineseQuote,
       formulaNode(true),
       formulaNode(false),
