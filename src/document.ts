@@ -21,8 +21,9 @@ export class LocalDoc {
   upload?: (file: File) => void
   rich?: { editor: Editor; text: string }
   source?: EditorState
-  position?: ReadingPosition
-  capture?: () => void
+  // Only an in-place mode switch needs the block's position on screen.
+  position?: ReadingPosition & { blockTop?: number }
+  capture?: (nextMode?: Mode) => void
   limited = false
   missing = false
   composing = false
@@ -87,6 +88,8 @@ export class LocalDoc {
   }
 
   show(mode: Mode) {
+    // Capture while the current mode's styles still determine the layout.
+    this.capture?.(mode)
     this.mode = mode
     this.change()
   }

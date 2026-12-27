@@ -177,6 +177,108 @@ test('scrolling reuses the selection geometry and keeps the floating toolbar ali
   await bar.waitFor()
 })
 
+test('clicking after an outline jump or wheel scroll keeps the text under the pointer', async (t) => {
+  const { page, raw, editor, by } = await setup(t)
+  await raw(travel, '# 开头\n\n' + '上文。\n\n'.repeat(55) + '## 中间标题\n\n' + '下文段落。\n\n'.repeat(80))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await editor.locator('h1').click()
+  await by('文档大纲').click()
+  const entry = page.locator('.outline > button').last()
+  await entry.click()
+
+  // WebKit can reveal the old caret during focus even with preventScroll.
+  await editor.evaluate((el) => {
+    const focus = el.focus.bind(el)
+    el.focus = (options) => {
+      const previous = getSelection().focusNode?.parentElement
+      focus(options)
+      if (previous && el.contains(previous)) previous.scrollIntoView({ block: 'nearest' })
+    }
+  })
+  async function editInPlace(target) {
+    const { x, y, height } = await target.boundingBox()
+    await page.mouse.click(x + 20, y + height / 2)
+    assert.equal((await target.boundingBox()).y, y)
+    assert.ok(await target.evaluate((el) => el.contains(getSelection().focusNode)))
+    await page.keyboard.insertText('改')
+    assert.match(await target.textContent(), /.+改.+/)
+    assert.equal((await target.boundingBox()).y, y)
+  }
+  await editInPlace(editor.locator('h2'))
+  await entry.focus()
+  const paragraph = editor.locator('p').nth(80)
+  const { x, y } = await page.locator('.area.rich').boundingBox()
+  const line = y + 150
+  await page.mouse.move(x + 80, line)
+  await page.mouse.wheel(0, Math.round((await paragraph.boundingBox()).y - line))
+  await page.waitForFunction(({ el, line }) => Math.abs(el.getBoundingClientRect().top - line) < 2, {
+    el: await paragraph.elementHandle(),
+    line,
+  })
+  await editInPlace(paragraph)
+})
+
+test('switching between reading and editing preserves the same heading and position inside a long list', async (t) => {
+  const { page, raw, by, editor } = await setup(t)
+  const sections = Array.from({ length: 90 }, (_, i) => '## 章节 ' + i + '\n\n内容。').join('\n\n')
+  const list = Array.from({ length: 90 }, (_, i) => i + 1 + '. 项目 ' + i).join('\n')
+  const text = sections + '\n\n' + list
+  await raw(travel, text)
+  await page.reload()
+  await editor.waitFor()
+  for (const [tag, index] of [
+    ['h2', 50],
+    ['li', 40],
+  ]) {
+    const target = page.locator('.area ' + tag).nth(index)
+    const offset = () =>
+      target.evaluate(
+        (el) => el.getBoundingClientRect().top - el.closest('.area').getBoundingClientRect().top,
+      )
+    await target.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    const top = await offset()
+    for (const label of ['阅读预览', '退出阅读', '阅读预览', '退出阅读']) {
+      await by(label).click()
+      assert.ok(Math.abs((await offset()) - top) < 2, tag + ' moved after ' + label)
+    }
+  }
+  assert.equal(await raw(travel), text)
+})
+
+test('typing in a heading updates only its outline label and structural edits rebuild the list', async (t) => {
+  const { page, raw, by, editor } = await setup(t)
+  await raw(travel, '# 第一章\n\n## 第二章\n\n### 第三章')
+  await page.reload()
+  await editor.waitFor()
+  await by('文档大纲').click()
+  const entries = page.locator('.outline > button')
+  await entries.nth(2).waitFor()
+  await editor.locator('h2').click()
+  await page.keyboard.press(apple ? 'Meta+ArrowRight' : 'End')
+  await page.evaluate(() => {
+    const el = document.querySelector('.ProseMirror h3')
+    const read = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').get
+    window.unrelatedReads = 0
+    Object.defineProperty(el, 'textContent', {
+      get() {
+        window.unrelatedReads++
+        return read.call(this)
+      },
+    })
+  })
+  await page.keyboard.insertText('补充')
+  assert.equal(await entries.nth(1).textContent(), '第二章补充')
+  assert.equal(await page.evaluate(() => window.unrelatedReads), 0)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('## ')
+  await entries.nth(3).waitFor()
+  assert.deepEqual(await entries.allTextContents(), ['第一章', '第二章补充', '空标题', '第三章'])
+  await page.keyboard.press('Backspace')
+  await entries.nth(3).waitFor({ state: 'detached' })
+  assert.deepEqual(await entries.allTextContents(), ['第一章', '第二章补充', '第三章'])
+})
+
 test('a slow save drains later edits and immediate close saves the last source change', async (t) => {
   const { page } = await desktop(t)
   await page.evaluate(() => {
@@ -2310,7 +2412,7 @@ test('Shift+Enter stays in the heading and Enter replaces a selection with a par
   assert.equal(await editor.locator('h2 + p').textContent(), '正文')
 })
 
-test('Enter always splits numbered items at the cursor, including empty items, and Backspace exits', async (t) => {
+test('Enter splits a nonempty numbered item and exits on the next empty one', async (t) => {
   const { page, editor, raw, save } = await setup(t)
   await raw(travel, '4. 前半后半')
   await page.reload()
@@ -2325,17 +2427,92 @@ test('Enter always splits numbered items at the cursor, including empty items, a
   assert.deepEqual(await items.allTextContents(), ['前半', '', '后半'])
   await page.keyboard.press(apple ? 'Meta+ArrowRight' : 'End')
   await page.keyboard.press('Enter')
-  await page.keyboard.press('Enter')
   await page.keyboard.insertText('末项')
-  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '', '末项'])
   await page.keyboard.press('Enter')
+  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '末项', ''])
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('正文')
+  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '末项'])
+  assert.equal(await editor.locator('ol + p').textContent(), '正文')
+  await save()
+  assert.equal(await raw(travel), '4. 前半\n5. \n6. 后半\n7. 末项\n\n正文')
+  await page.reload()
+  await editor.locator('ol + p').waitFor()
+  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '末项'])
+  assert.equal(await editor.locator('ol + p').textContent(), '正文')
+})
+
+test('Enter on the first empty number removes the list and leaves the caret in body text', async (t) => {
+  const { page, editor } = await setup(t)
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await page.keyboard.type('1. ')
+  await editor.locator('ol li p').waitFor()
+  await page.keyboard.press('Enter')
+  assert.equal(await editor.locator('ol').count(), 0)
+  await page.keyboard.insertText('正文')
+  assert.equal(await editor.locator(':scope > p').textContent(), '正文')
+})
+
+test('exiting an empty numbered item is undoable and Backspace still exits', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '1. **保留**\n2. ')
+  await page.reload()
+  const items = editor.locator('ol > li')
+  await items
+    .nth(1)
+    .locator('p')
+    .evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el, 0)
+    })
+  await page.keyboard.press('Enter')
+  assert.equal(await items.count(), 1)
+  await page.keyboard.press(mod + 'z')
+  assert.equal(await items.count(), 2)
   await page.keyboard.press('Backspace')
   await page.keyboard.insertText('正文')
   await save()
-  assert.equal(await raw(travel), '4. 前半\n5. \n6. 后半\n7. \n8. 末项\n\n正文')
+  assert.equal(await raw(travel), '1. **保留**\n\n正文')
+})
+
+test('an empty nested number exits to prose without adding a parent number', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '1. 外层\n   1. 子项')
   await page.reload()
-  await editor.locator('ol + p').waitFor()
-  assert.deepEqual(await items.allTextContents(), ['前半', '', '后半', '', '末项'])
+  await editor.locator('ol ol p').evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, el.firstChild.length)
+  })
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('正文')
+  assert.equal(await editor.locator('li').count(), 2)
+  assert.equal(await editor.locator(':scope > p').textContent(), '正文')
+  await save()
+  assert.equal(await raw(travel), '1. 外层\n   1. 子项\n\n正文')
+})
+
+test('exiting between nested numbered items preserves siblings without creating a parent number', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '1. 外层\n   1. 子项\n   2. \n   3. 同级\n2. 下一节')
+  await page.reload()
+  await editor
+    .locator('ol ol p')
+    .nth(1)
+    .evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el, 0)
+    })
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('正文')
+  assert.equal(await editor.locator(':scope > ol > li').count(), 2)
+  assert.deepEqual(await editor.locator('ol ol li').allTextContents(), ['子项', '同级'])
+  assert.equal(await editor.locator('li > ol + p').textContent(), '正文')
+  await save()
+  await page.reload()
+  await editor.locator('ol li').first().waitFor()
+  assert.deepEqual(await editor.locator('p').allTextContents(), ['外层', '子项', '正文', '同级', '下一节'])
 })
 
 test('Shift+Enter stays in a numbered item and Enter continues at the same nested level', async (t) => {
@@ -2409,7 +2586,13 @@ test('native paragraph input after IME commit follows the same numbered list rul
   await page.keyboard.insertText('补充')
   assert.equal(await input('insertParagraph'), false)
   await page.keyboard.insertText('第二项')
+  assert.equal(await input('insertParagraph'), false)
+  assert.equal(await input('insertLineBreak'), false)
+  await page.keyboard.insertText('　')
+  assert.equal(await input('insertParagraph'), false)
+  await page.keyboard.insertText('正文')
   assert.deepEqual(await editor.locator('ol li').allTextContents(), ['第一项补充', '第二项'])
+  assert.equal(await editor.locator('ol + p').textContent(), '正文')
 })
 
 test('Mod+L toggles task checkboxes in rich text and saves standard Markdown', async (t) => {

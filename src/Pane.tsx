@@ -42,6 +42,11 @@ function formatSize(size: number) {
       : size + ' B'
 }
 
+function showHeading(button: HTMLButtonElement, heading: Element) {
+  const label = heading.textContent || '空标题'
+  if (button.textContent !== label) button.textContent = label
+}
+
 const Outline = memo(function Outline({
   area,
   open,
@@ -52,23 +57,35 @@ const Outline = memo(function Outline({
   close: () => void
 }) {
   const [headings, set] = useState<Element[]>([])
+  const buttons = useRef(new Map<Element, HTMLButtonElement>()).current
   useLayoutEffect(() => {
     const content = area.current
-    if (!open || !content) return
+    if (!open || !content) {
+      set((headings) => (headings.length ? [] : headings))
+      return
+    }
     const selector = 'h1,h2,h3,h4,h5,h6'
     const update = () => set([...content.querySelectorAll(selector)])
     const hasHeading = (node: Node) =>
       node instanceof Element && (node.matches(selector) || node.querySelector(selector))
     update()
     const watch = new MutationObserver((records) => {
+      // Only a structural change needs a new outline. Typing updates one label.
+      const changed = new Set<Element>()
       for (const { target, addedNodes, removedNodes } of records) {
+        if ([...addedNodes, ...removedNodes].some(hasHeading)) return update()
         const parent = target instanceof Element ? target : target.parentElement
-        if (parent?.closest(selector) || [...addedNodes, ...removedNodes].some(hasHeading)) return update()
+        const heading = parent?.closest(selector)
+        if (heading) changed.add(heading)
+      }
+      for (const heading of changed) {
+        const button = buttons.get(heading)
+        if (button) showHeading(button, heading)
       }
     })
     watch.observe(content, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
-  }, [area, open])
+  }, [area, open, buttons])
   return (
     <aside className="outline" inert={!open}>
       <header>
@@ -80,6 +97,14 @@ const Outline = memo(function Outline({
         headings.map((node, i) => (
           <button
             key={i}
+            ref={(button) => {
+              if (!button) return
+              buttons.set(node, button)
+              showHeading(button, node)
+              return () => {
+                buttons.delete(node)
+              }
+            }}
             style={{ paddingLeft: 8 + (Number(node.tagName[1]) - 1) * 12 }}
             onClick={() =>
               node.scrollIntoView({
@@ -87,9 +112,7 @@ const Outline = memo(function Outline({
                 behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
               })
             }
-          >
-            {node.textContent || '空标题'}
-          </button>
+          />
         ))}
     </aside>
   )
@@ -149,7 +172,6 @@ export function Pane({
         return
       }
     }
-    doc.capture?.()
     doc.show(m)
   }
 

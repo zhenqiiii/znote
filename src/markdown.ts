@@ -1,8 +1,8 @@
 import { richSearch } from './search'
-import { Editor, Extension, InputRule, Mark, wrappingInputRule } from '@tiptap/core'
+import { Editor, Extension, InputRule, Mark, isNodeEmpty, wrappingInputRule } from '@tiptap/core'
 import { splitBlockAs } from '@tiptap/pm/commands'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
-import { canSplit } from '@tiptap/pm/transform'
+import { canSplit, liftTarget } from '@tiptap/pm/transform'
 import { HardBreak } from '@tiptap/extension-hard-break'
 import StarterKit from '@tiptap/starter-kit'
 import { NoteLexer, noteMarkdown } from './noteLexer'
@@ -280,9 +280,21 @@ function breakTextBlock(editor: Editor, soft: boolean) {
 
   if ($from.depth >= 3 && $from.node(-2).type === nodes.orderedList) {
     if (soft) return editor.commands.setHardBreak()
+    if ($from.node(-1).childCount === 1 && isNodeEmpty($from.parent, { ignoreWhitespace: true })) {
+      // Move the paragraph out of nested lists without creating a parent number.
+      const tr = state.tr.delete($from.start(), $from.end())
+      let range = tr.selection.$from.blockRange()
+      while (range?.parent.type === nodes.listItem && range.$from.node(-2).type === nodes.orderedList) {
+        const target = liftTarget(range)
+        if (target === null) break
+        tr.lift(range, target)
+        range = tr.selection.$from.blockRange()
+      }
+      view.dispatch(tr.scrollIntoView())
+      return true
+    }
     if (!heading && $from.parent.content.size) return editor.commands.splitListItem('listItem')
-    // The default list command lifts empty items out of their list. Keep the
-    // same nesting depth and start the next item with a regular paragraph.
+    // A heading or an empty paragraph inside a larger item still starts a new item.
     const tr = state.tr.deleteSelection()
     const types = [null, { type: nodes.paragraph }]
     if (!canSplit(tr.doc, tr.selection.from, 2, types)) return false
@@ -367,6 +379,18 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
     editorProps: {
       attributes: { class: 'paper', spellcheck: 'false', 'aria-label': '笔记正文' },
       handleDOMEvents: {
+        mousedown(view, event) {
+          if (event.button !== 0 || view.hasFocus() || !view.editable) return false
+          const area = view.dom.parentElement
+          if (!area) return false
+          // WebKit can reveal the old caret despite preventScroll. Restore the viewport
+          // before ProseMirror maps the click to a position in the document.
+          const { scrollTop, scrollLeft } = area
+          view.dom.focus({ preventScroll: true })
+          if (area.scrollTop !== scrollTop) area.scrollTop = scrollTop
+          if (area.scrollLeft !== scrollLeft) area.scrollLeft = scrollLeft
+          return false
+        },
         // WebKit can deliver a paragraph break without a keydown just after IME input.
         beforeinput(view, event): boolean {
           if (event.isComposing || view.composing || !event.cancelable) return false

@@ -966,12 +966,14 @@ internal sealed class MainWindow : Form
         await Press("Enter", "Enter", 13, 8); // Shift+Enter
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"补充"}""");
         await Press("Enter", "Enter", 13);
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"第二项"}""");
         await Press("Enter", "Enter", 13);
-        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"第三项"}""");
-        await WaitFor("document.querySelector('.ProseMirror ol li:nth-child(3)')?.textContent==='第三项'");
+        await Press("Enter", "Enter", 13);
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"列表后正文"}""");
+        await WaitFor("document.querySelector('.ProseMirror ol + p')?.textContent==='列表后正文'");
         await core.ExecuteScriptAsync("window.znoteCommand('w')");
         await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3' && !document.querySelector('.busy')");
-        if (File.ReadAllText(keys).ReplaceLineEndings("\n") != "#### 标题\n\n- [ ] 正文\n\n1. 第一项<br>补充\n2. \n3. 第三项")
+        if (File.ReadAllText(keys).ReplaceLineEndings("\n") != "#### 标题\n\n- [ ] 正文\n\n1. 第一项<br>补充\n2. 第二项\n\n列表后正文")
             throw new IOException("标题、待办清单或有序列表的保存格式不正确。");
     }
 

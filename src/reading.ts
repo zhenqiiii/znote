@@ -53,25 +53,30 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void, a
   // Stop watching for user input as soon as it takes precedence over restoration.
   const restoreEvents = new AbortController()
   const { signal } = restoreEvents
-  const capture = () => {
-    if (!area.isConnected || !area.clientHeight) return
+  const capture = (nextMode?: Mode) => {
+    // During cleanup React may have already applied the incoming mode's CSS.
+    if (doc.mode !== mode || !area.isConnected || !area.clientHeight) return
     let block = 0
+    let blockTop: number | undefined
     if (source) {
       const top = source.lineBlockAtHeight(Math.max(0, box.scrollTop)).from
       block = top
     } else {
-      const top = area.getBoundingClientRect().top + 8
+      const top = area.getBoundingClientRect().top
       const children = paper.children
       let high = children.length
       while (block < high) {
         const mid = (block + high) >>> 1
-        if (children[mid].getBoundingClientRect().bottom < top) block = mid + 1
+        if (children[mid].getBoundingClientRect().bottom < top + 8) block = mid + 1
         else high = mid
       }
+      // A single block (such as a long list) can span several screens.
+      if (nextMode && nextMode !== 'source' && children[block])
+        blockTop = children[block].getBoundingClientRect().top - top
     }
     const cursor =
       source?.state.selection.main.head ?? rich?.state.selection.head ?? doc.position?.cursor ?? 0
-    doc.position = { mode, scroll: box.scrollTop, cursor, block }
+    doc.position = { mode, scroll: box.scrollTop, cursor, block, blockTop }
   }
   doc.capture = capture
   const changed = () => {
@@ -114,9 +119,11 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void, a
       if (same) box.scrollTop = previous.scroll
       else if (!source) {
         const target = paper.children[block]
-        if (block && target)
-          box.scrollTop += target.getBoundingClientRect().top - area.getBoundingClientRect().top - 8
-        else box.scrollTop = 0
+        if (target && (block || previous.blockTop != null)) {
+          const top = target.getBoundingClientRect().top - area.getBoundingClientRect().top
+          const scale = Number(document.documentElement.style.zoom) || 1
+          box.scrollTop += (top - (previous.blockTop ?? 8)) / scale
+        } else box.scrollTop = previous.mode === 'source' ? 0 : previous.scroll
       }
     }
     scroll()

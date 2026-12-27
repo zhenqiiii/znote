@@ -199,10 +199,7 @@ function App() {
         // Markdown-only matches (e.g. a link destination) have no rendered text.
         const query = find.query!
         const visible = renderedMatches(tab, query)
-        if (visible !== [...tab.text.matchAll(literal(query))].length) {
-          tab.capture?.()
-          tab.show('source')
-        }
+        if (visible !== [...tab.text.matchAll(literal(query))].length) tab.show('source')
       }
       setFind(find)
       selectDir('')
