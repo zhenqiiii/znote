@@ -3,6 +3,7 @@ import { Editor, Extension, InputRule, Mark, isNodeEmpty, wrappingInputRule } fr
 import { splitBlockAs } from '@tiptap/pm/commands'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { canSplit, liftTarget } from '@tiptap/pm/transform'
+import type { EditorView } from '@tiptap/pm/view'
 import { HardBreak } from '@tiptap/extension-hard-break'
 import StarterKit from '@tiptap/starter-kit'
 import { NoteLexer, noteMarkdown } from './noteLexer'
@@ -342,6 +343,51 @@ const editingShortcuts = Extension.create<{ startWithTitle: boolean }>({
   },
 })
 
+function handlePaperClick(view: EditorView, area: HTMLElement, event: MouseEvent) {
+  const { dom, state } = view
+  if (event.target !== dom || view.composing) return false
+  const bounds = dom.getBoundingClientRect()
+  const style = getComputedStyle(dom)
+  const scale = Number(document.documentElement.style.zoom) || 1
+  const left = bounds.left + parseFloat(style.paddingLeft) * scale
+  const right = bounds.right - parseFloat(style.paddingRight) * scale
+  // Outside a table both WebKit and Chromium can report the start of the
+  // entire table. Hit-test just inside the text column at the clicked height.
+  const { clientX: x, clientY: y } = event
+  const edge = x < left ? left + 2 : x > right ? right - 2 : x
+  let top = y
+  if (edge !== x) {
+    const cell = dom.ownerDocument.elementFromPoint(edge, y)?.closest('td,th')
+    if (cell?.firstElementChild && cell.lastElementChild) {
+      // Padding belongs to the same cell, even at the border between rows.
+      const first = cell.firstElementChild.getBoundingClientRect()
+      const last = cell.lastElementChild.getBoundingClientRect()
+      top = Math.max(first.top + 2, Math.min(last.bottom - 2, y))
+    }
+  }
+  const hit = view.posAtCoords({ left: edge, top })
+  if (!hit) return false
+  const point = state.doc.resolve(hit.pos)
+  const cursor = TextSelection.between(point, point, hit.affinity)
+  if (!(cursor instanceof TextSelection)) return false
+  const caret = view.coordsAtPos(cursor.head, hit.affinity || 1)
+  const visible = area.getBoundingClientRect()
+  // Keep normal selection and dragging when the editor found the same visible line.
+  if (
+    caret.top >= visible.top &&
+    caret.bottom <= visible.bottom &&
+    (edge === x || view.posAtCoords({ left: x, top: y })?.pos === hit.pos)
+  )
+    return false
+
+  event.preventDefault()
+  if (caret.bottom > visible.top && caret.top < visible.bottom) {
+    const selection = event.shiftKey ? TextSelection.between(state.selection.$anchor, cursor.$head) : cursor
+    view.dispatch(state.tr.setSelection(selection).setMeta('pointer', true))
+  }
+  return true
+}
+
 export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: File) => void) {
   const { header, body } = splitNote(doc.text)
   const trailing = body.endsWith('\n') ? '\n' : ''
@@ -380,16 +426,18 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       attributes: { class: 'paper', spellcheck: 'false', 'aria-label': '笔记正文' },
       handleDOMEvents: {
         mousedown(view, event) {
-          if (event.button !== 0 || view.hasFocus() || !view.editable) return false
+          if (event.button !== 0 || !view.editable) return false
           const area = view.dom.parentElement
           if (!area) return false
-          // WebKit can reveal the old caret despite preventScroll. Restore the viewport
-          // before ProseMirror maps the click to a position in the document.
-          const { scrollTop, scrollLeft } = area
-          view.dom.focus({ preventScroll: true })
-          if (area.scrollTop !== scrollTop) area.scrollTop = scrollTop
-          if (area.scrollLeft !== scrollLeft) area.scrollLeft = scrollLeft
-          return false
+          if (!view.hasFocus()) {
+            // WebKit can reveal the old caret despite preventScroll. Restore the viewport
+            // before ProseMirror maps the click to a position in the document.
+            const { scrollTop, scrollLeft } = area
+            view.dom.focus({ preventScroll: true })
+            if (area.scrollTop !== scrollTop) area.scrollTop = scrollTop
+            if (area.scrollLeft !== scrollLeft) area.scrollLeft = scrollLeft
+          }
+          return handlePaperClick(view, area, event)
         },
         // WebKit can deliver a paragraph break without a keydown just after IME input.
         beforeinput(view, event): boolean {

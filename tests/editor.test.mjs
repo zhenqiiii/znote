@@ -219,6 +219,90 @@ test('clicking after an outline jump or wheel scroll keeps the text under the po
   await editInPlace(paragraph)
 })
 
+test('both page margins resolve to the visible table row without scrolling or editing other cells', async (t) => {
+  const { page, raw, editor, save, by } = await setup(t)
+  const rows = Array.from({ length: 85 }, (_, i) => '| 第' + i + '行左 | 第' + i + '行右 |')
+  await raw(travel, '# 开头\n\n## 长表格\n\n| 左 | 右 |\n| --- | --- |\n' + rows.join('\n'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await editor.locator('h1').click()
+  await by('文档大纲').click()
+  await page.locator('.outline > button').last().click()
+  const row = editor.locator('tr').filter({ hasText: '第40行左' })
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const area = page.locator('.area.rich')
+  const scroll = () => area.evaluate((el) => el.scrollTop)
+  const before = await scroll()
+  assert.ok(before > 1000)
+  const { x, width } = await area.boundingBox()
+  const { y, height } = await row.boundingBox()
+  for (const [px, py, index] of [
+    [x + 12, y + 3, 0],
+    [x + width - 20, y + height - 3, 1],
+  ]) {
+    await page.mouse.click(px, py)
+    assert.equal(await scroll(), before)
+    assert.ok(
+      await row
+        .locator('td')
+        .nth(index)
+        .evaluate((el) => el.contains(getSelection().focusNode)),
+    )
+  }
+  for (const [px, index, expected] of [
+    [x + 12, 0, '改第40行左'],
+    [x + width - 20, 1, '第40行右改'],
+  ]) {
+    await page.mouse.click(px, y + height / 2)
+    assert.equal(await scroll(), before)
+    const cell = row.locator('td').nth(index)
+    assert.ok(await cell.evaluate((el) => el.contains(getSelection().focusNode)))
+    await page.keyboard.insertText('改')
+    assert.equal(await cell.textContent(), expected)
+    assert.equal(await scroll(), before)
+  }
+  await save()
+  await page.reload()
+  await row.waitFor()
+  assert.deepEqual(await row.locator('td').allTextContents(), ['改第40行左', '第40行右改'])
+  assert.equal(await editor.locator('tr').first().textContent(), '左右')
+  assert.equal(await editor.locator('h2').textContent(), '长表格')
+})
+
+test('side margins in a zoomed split keep both panes still and leave text selection usable', async (t) => {
+  const { page, raw, editor, by } = await setup(t)
+  const text = '# 开头\n\n' + '正文段落。\n\n'.repeat(75)
+  await raw(travel, text)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await editor.waitFor()
+  await by('放大').click()
+  await page.locator('.root-files .file[title="旅行手记/行李清单.md"]').click({ button: 'right' })
+  await by('在右侧分屏打开').click()
+  const panes = page.locator('.area.rich')
+  await panes.nth(1).waitFor()
+  const left = panes.first()
+  const line = left.locator('p').nth(32)
+  await line.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const positions = () => panes.evaluateAll((els) => els.map((el) => el.scrollTop))
+  const before = await positions()
+  const { x, y, width, height } = await left.boundingBox()
+  for (const px of [x + 14, x + width - 18]) {
+    for (const py of [y + 3, y + height / 2, y + height - 3]) {
+      await page.mouse.click(px, py)
+      assert.deepEqual(await positions(), before)
+    }
+  }
+  const box = await line.boundingBox()
+  await page.mouse.click(x + 14, box.y + box.height / 2)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(x + width - 18, box.y + box.height / 2)
+  await page.keyboard.up('Shift')
+  assert.equal(await page.evaluate(() => getSelection().toString()), '正文段落。')
+  assert.deepEqual(await positions(), before)
+  assert.equal(await raw(travel), text)
+})
+
 test('switching between reading and editing preserves the same heading and position inside a long list', async (t) => {
   const { page, raw, by, editor } = await setup(t)
   const sections = Array.from({ length: 90 }, (_, i) => '## 章节 ' + i + '\n\n内容。').join('\n\n')
