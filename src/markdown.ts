@@ -1,6 +1,9 @@
 import { richSearch } from './search'
 import { Editor, Extension, InputRule, Mark, isNodeEmpty, wrappingInputRule } from '@tiptap/core'
-import { splitBlockAs } from '@tiptap/pm/commands'
+import { findClusterBreak } from '@codemirror/state'
+import { lift, setBlockType, splitBlockAs } from '@tiptap/pm/commands'
+import { closeHistory } from '@tiptap/pm/history'
+import { liftListItem } from '@tiptap/pm/schema-list'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { canSplit, liftTarget } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
@@ -308,6 +311,40 @@ function breakTextBlock(editor: Editor, soft: boolean) {
   return false
 }
 
+function backspaceInBlock(editor: Editor) {
+  const { view, state } = editor
+  const {
+    selection,
+    schema: { nodes },
+  } = state
+  if (!view.editable || view.composing || !(selection instanceof TextSelection)) return false
+  const cursor = selection.$cursor
+  if (!cursor?.parent.isTextblock) return false
+  const block = cursor.parent
+  const wrapper = cursor.node(-1).type
+  const styled = block.type === nodes.heading || block.type === nodes.codeBlock
+  const list = wrapper === nodes.listItem || wrapper === nodes.taskItem
+  if (!styled && !(block.type === nodes.paragraph && (list || wrapper === nodes.blockquote))) return false
+
+  // Preserve the shortcut for reverting a freshly typed Markdown marker.
+  if (editor.can().undoInputRule()) return editor.commands.undoInputRule()
+  const text = cursor.nodeBefore?.text
+  if (text) {
+    // Delete one visible character, even when the last one is a compound emoji.
+    const from = cursor.pos - text.length + findClusterBreak(text, text.length, false)
+    const tr = state.tr.delete(from, cursor.pos)
+    const marks = state.doc.resolve(from).marksAcross(cursor)
+    if (marks) tr.ensureMarks(marks)
+    view.dispatch(tr.scrollIntoView())
+    return true
+  }
+  // Only an already empty block can lose its style. Leave inline nodes and
+  // the start of a nonempty line to the editor's normal key bindings.
+  if (block.content.size || (list && !styled && cursor.index(-1) !== 0)) return false
+  const exit = styled ? setBlockType(nodes.paragraph) : list ? liftListItem(wrapper) : lift
+  return exit(state, (tr) => view.dispatch(closeHistory(tr)))
+}
+
 // A new note can also start with body text, a list or a quote.
 const blockMarkers = [bulletListInputRegex, orderedListInputRegex, taskInputRegex, /^\s*>\s$/]
 const editingShortcuts = Extension.create<{ startWithTitle: boolean }>({
@@ -327,6 +364,7 @@ const editingShortcuts = Extension.create<{ startWithTitle: boolean }>({
       )
     }
     return {
+      Backspace: () => backspaceInBlock(editor),
       Enter: () => {
         if (inInitialTitle() && editor.isEmpty) return editor.commands.setParagraph()
         return breakTextBlock(editor, false)
@@ -439,11 +477,15 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
           }
           return handlePaperClick(view, area, event)
         },
-        // WebKit can deliver a paragraph break without a keydown just after IME input.
+        // WebKit can deliver an edit without a keydown just after IME input.
         beforeinput(view, event): boolean {
           if (event.isComposing || view.composing || !event.cancelable) return false
-          if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return false
-          if (!breakTextBlock(editor, event.inputType === 'insertLineBreak')) return false
+          if (event.inputType === 'deleteContentBackward') {
+            if (!backspaceInBlock(editor)) return false
+          } else {
+            if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return false
+            if (!breakTextBlock(editor, event.inputType === 'insertLineBreak')) return false
+          }
           event.preventDefault()
           return true
         },

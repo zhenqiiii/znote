@@ -2538,6 +2538,130 @@ test('Enter on the first empty number removes the list and leaves the caret in b
   assert.equal(await editor.locator(':scope > p').textContent(), '正文')
 })
 
+test('three Backspaces delete three characters and only the fourth clears the block in place', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '上一行')
+  await page.reload()
+  await editor.locator('p').click()
+  await page.keyboard.press(apple ? 'Meta+ArrowRight' : 'End')
+  const lines = ['上一行']
+  for (const [marker, selector] of [
+    ['》', 'blockquote p'],
+    ['1. ', 'ol li p'],
+    ['- ', 'ul li p'],
+    ['', 'ul[data-type=taskList] li p'],
+    ['#### ', 'h4'],
+  ]) {
+    await page.keyboard.press('Enter')
+    if (marker) await page.keyboard.type(marker)
+    else await page.keyboard.press(mod + 'l')
+    const block = editor.locator(selector)
+    await block.waitFor({ state: 'attached' })
+    await page.keyboard.insertText('甲乙丙')
+    for (const text of ['甲乙', '甲', '']) {
+      await page.keyboard.press('Backspace')
+      assert.deepEqual(await block.allTextContents(), [text], selector)
+      assert.ok(await block.evaluate((el) => el.contains(getSelection().focusNode)))
+    }
+    await page.keyboard.press('Backspace')
+    assert.deepEqual(await editor.locator(':scope > p').allTextContents(), [...lines, ''], selector)
+    const next = '正文' + lines.length
+    await page.keyboard.insertText(next)
+    lines.push(next)
+    assert.deepEqual(await editor.locator(':scope > p').allTextContents(), lines)
+  }
+  await save()
+  assert.equal(await raw(travel), lines.join('\n\n'))
+})
+
+test('rapid Backspace repeats stop at the empty item and preserve its neighbours', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '1. 前项\n2. **甲乙丙**\n3. 后项')
+  await page.reload()
+  const middle = editor.locator('ol li p').nth(1)
+  await middle.locator('strong').evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, 3)
+  })
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Backspace')
+  await page.keyboard.up('Backspace')
+  assert.deepEqual(await editor.locator('ol li').allTextContents(), ['前项', '', '后项'])
+  assert.ok(await middle.evaluate((el) => el.contains(getSelection().focusNode)))
+  await page.keyboard.insertText('新内容')
+  assert.equal(await middle.locator('strong').textContent(), '新内容')
+  await save()
+  assert.equal(await raw(travel), '1. 前项\n2. **新内容**\n3. 后项')
+})
+
+test('Backspace keeps adjacent blocks separate, and undo restores just the empty style', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '> 第一段\n\n> 甲乙丙\n\n- 前一项\n\n## 甲乙丙\n\n末段')
+  await page.reload()
+  for (const selector of ['blockquote + blockquote p', 'ul + h2']) {
+    const block = editor.locator(selector)
+    await block.evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el.firstChild, 3)
+    })
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace')
+    assert.ok(
+      await editor.evaluate((el) =>
+        [...el.children].some(
+          (n) => n.tagName === 'P' && !n.textContent && n.contains(getSelection().focusNode),
+        ),
+      ),
+    )
+    await page.keyboard.press(mod + 'z')
+    assert.deepEqual(await block.allTextContents(), [''])
+    await page.keyboard.insertText('新')
+    assert.equal(await block.textContent(), '新')
+  }
+  assert.deepEqual(await editor.locator(':scope > *').allTextContents(), [
+    '第一段',
+    '新',
+    '前一项',
+    '新',
+    '末段',
+  ])
+})
+
+test('native Backspace after an IME commit deletes one visible character and ignores active composition', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '上文\n\n1. 第一项\n2. ')
+  await page.reload()
+  const item = editor.locator('ol p').nth(1)
+  await item.evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el, 0)
+  })
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: 'han', selectionStart: 3, selectionEnd: 3 })
+  await client.send('Input.insertText', { text: '汉' })
+  await page.keyboard.insertText('e\u0301👩🏽‍💻')
+  const backspace = (isComposing = false) =>
+    editor.evaluate(
+      (el, isComposing) =>
+        el.dispatchEvent(
+          new InputEvent('beforeinput', {
+            inputType: 'deleteContentBackward',
+            bubbles: true,
+            cancelable: true,
+            isComposing,
+          }),
+        ),
+      isComposing,
+    )
+  assert.equal(await backspace(true), true)
+  assert.equal(await item.textContent(), '汉e\u0301👩🏽‍💻')
+  for (const text of ['汉e\u0301', '汉', '']) {
+    assert.equal(await backspace(), false)
+    assert.equal(await item.textContent(), text)
+  }
+  assert.equal(await backspace(), false)
+  await page.keyboard.insertText('正文')
+  assert.deepEqual(await editor.locator(':scope > *').allTextContents(), ['上文', '第一项', '正文'])
+})
+
 test('exiting an empty numbered item is undoable and Backspace still exits', async (t) => {
   const { page, editor, raw, save } = await setup(t)
   await raw(travel, '1. **保留**\n2. ')

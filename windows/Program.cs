@@ -970,7 +970,7 @@ internal sealed class MainWindow : Form
             throw new IOException("新笔记的标题字号或引用保存格式不正确。");
 
         var keys = Path.Combine(data, "Keys.md");
-        File.WriteAllText(keys, "#### 标题正文\n\n1. 第一项");
+        File.WriteAllText(keys, "#### 标题正文\n\n1. 第一项\n\n## 甲乙丙");
         OpenFiles([keys]);
         await WaitFor("!!document.querySelector('.ProseMirror h4') && !document.querySelector('.busy')");
         await core.ExecuteScriptAsync("""
@@ -990,10 +990,17 @@ internal sealed class MainWindow : Form
         await Press("Enter", "Enter", 13);
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"列表后正文"}""");
         await WaitFor("document.querySelector('.ProseMirror ol + p')?.textContent==='列表后正文'");
+        await core.ExecuteScriptAsync("getSelection().collapse(document.querySelector('.ProseMirror h2').firstChild, 3)");
+        for (var i = 0; i < 3; i++) await Press("Backspace", "Backspace", 8);
+        await WaitFor("document.querySelector('.ProseMirror h2')?.textContent==='' && document.querySelector('.ProseMirror h2').contains(getSelection().focusNode)");
+        await Press("Backspace", "Backspace", 8);
+        await WaitFor("document.querySelector('.ProseMirror ol + p + p')?.contains(getSelection().focusNode)");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"独立正文"}""");
+        await WaitFor("document.querySelector('.ProseMirror ol + p + p')?.textContent==='独立正文'");
         await core.ExecuteScriptAsync("window.znoteCommand('w')");
         await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3' && !document.querySelector('.busy')");
-        if (File.ReadAllText(keys).ReplaceLineEndings("\n") != "#### 标题\n\n- [ ] 正文\n\n1. 第一项<br>补充\n2. 第二项\n\n列表后正文")
-            throw new IOException("标题、待办清单或有序列表的保存格式不正确。");
+        if (File.ReadAllText(keys).ReplaceLineEndings("\n") != "#### 标题\n\n- [ ] 正文\n\n1. 第一项<br>补充\n2. 第二项\n\n列表后正文\n\n独立正文")
+            throw new IOException("标题、待办清单、有序列表或退格后的正文保存格式不正确。");
     }
 
     private async Task TestBlankWindow()
