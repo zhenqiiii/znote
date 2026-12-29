@@ -4,7 +4,7 @@ import { findClusterBreak } from '@codemirror/state'
 import { lift, setBlockType, splitBlockAs } from '@tiptap/pm/commands'
 import { closeHistory } from '@tiptap/pm/history'
 import { liftListItem } from '@tiptap/pm/schema-list'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { canSplit, liftTarget } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import { HardBreak } from '@tiptap/extension-hard-break'
@@ -278,6 +278,15 @@ function breakTextBlock(editor: Editor, soft: boolean) {
     schema: { nodes },
   } = state
   const { $from, $to } = selection
+  if (soft && selection instanceof NodeSelection && selection.node.type === nodes.image) {
+    // An inline break would replace the selected image. Start a paragraph after it.
+    const index = $to.index()
+    if (!$to.parent.canReplaceWith(index, index, nodes.paragraph)) return true
+    const tr = closeHistory(state.tr).insert($to.pos, nodes.paragraph.create())
+    tr.setSelection(TextSelection.create(tr.doc, $to.pos + 1))
+    view.dispatch(tr.scrollIntoView())
+    return true
+  }
   if (!(selection instanceof TextSelection) || !$from.sameParent($to)) return false
   const heading = $from.parent.type === nodes.heading
   if (!heading && $from.parent.type !== nodes.paragraph) return false

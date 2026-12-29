@@ -992,6 +992,65 @@ async function dragImage(page, direction = 'right', index = 0) {
   }
 }
 
+test('Shift+Enter on a selected image opens a line below it and keeps the following text', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const image = '![原图](京都秋色.jpg "秋天")'
+  await raw(travel, image + '\n\n后文')
+  await page.reload()
+  await editor.locator('.note-image img[src]').click()
+  await editor.locator('.note-image.ProseMirror-selectednode').waitFor()
+  await page.keyboard.press('Shift+Enter')
+  assert.equal(await editor.locator('.note-image').count(), 1)
+  assert.deepEqual(await editor.locator('p').allTextContents(), ['', '后文'])
+  await page.keyboard.press(mod + 'z')
+  assert.deepEqual(await editor.locator('p').allTextContents(), ['后文'])
+  await editor.locator('.note-image.ProseMirror-selectednode').waitFor()
+  await page.keyboard.press(mod + 'Shift+z')
+  await page.keyboard.insertText('图注')
+  await save()
+  assert.equal(await raw(travel), image + '\n\n图注\n\n后文')
+  await page.reload()
+  await editor.locator('.note-image img[src]').waitFor()
+  assert.deepEqual(await editor.locator('p').allTextContents(), ['图注', '后文'])
+})
+
+test('undoing Shift+Enter immediately after pasting an image keeps the image', async (t) => {
+  const { page, editor, create, save, raw } = await setup(t)
+  await create('粘贴图片')
+  await transferImage(page, 'paste')
+  await editor.locator('.note-image.ProseMirror-selectednode img[src]').waitFor()
+  await page.keyboard.press('Shift+Enter')
+  assert.equal(await editor.locator('.note-image + p').count(), 1)
+  await page.keyboard.press(mod + 'z')
+  assert.equal(await editor.locator('p').count(), 0)
+  await save()
+  assert.equal(await raw('旅行手记/粘贴图片.md'), '![图片.jpg](assets/图片.jpg)')
+})
+
+test('native line break below a selected final image keeps its width and caption', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const original = '前文\n\n<img src="京都秋色.jpg" alt="原图" title="秋天" width="240">'
+  await raw(travel, original)
+  await page.reload()
+  await editor.locator('.note-image img[src]').click()
+  await editor.locator('.note-image.ProseMirror-selectednode').waitFor()
+  const lineBreak = (isComposing) =>
+    editor.evaluate((el, init) => el.dispatchEvent(new InputEvent('beforeinput', init)), {
+      bubbles: true,
+      cancelable: true,
+      inputType: 'insertLineBreak',
+      isComposing,
+    })
+  assert.equal(await lineBreak(true), true)
+  assert.equal(await lineBreak(false), false)
+  await page.keyboard.insertText('接着写')
+  await save()
+  assert.equal(await raw(travel), original + '\n\n接着写')
+  await page.reload()
+  await editor.locator('.note-image img[width="240"][src]').waitFor()
+  assert.equal(await editor.locator('.note-image + p').textContent(), '接着写')
+})
+
 test('resize a note image live, undo in one step and retain its width in preview and on disk', async (t) => {
   const { page, by, raw, save } = await setup(t)
   const original = await raw(travel)
