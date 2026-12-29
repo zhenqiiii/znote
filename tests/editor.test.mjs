@@ -2684,6 +2684,66 @@ test('Backspace keeps adjacent blocks separate, and undo restores just the empty
   ])
 })
 
+test('clearing pinyin does not delete committed text or exit a styled block', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const text = '正文\n\n## 标题\n\n> 引用\n\n1. 列表'
+  await raw(travel, text)
+  await page.reload()
+  const client = await page.context().newCDPSession(page)
+  for (const selector of [':scope > p', 'h2', 'blockquote p', 'ol p']) {
+    const block = editor.locator(selector)
+    await block.evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el.firstChild, el.firstChild.length)
+    })
+    const original = await block.textContent()
+    for (const prefix of ['h', 'ha', 'han', 'ha', 'h', '']) {
+      await client.send('Input.imeSetComposition', {
+        text: prefix,
+        selectionStart: prefix.length,
+        selectionEnd: prefix.length,
+      })
+      assert.equal(await block.textContent(), original + prefix)
+    }
+    await imeBackspace(editor)
+    assert.deepEqual(await block.allTextContents(), [original], selector)
+  }
+  await save()
+  assert.equal(await raw(travel), text)
+  await page.keyboard.press('Backspace')
+  assert.equal(await editor.locator('ol p').textContent(), '列')
+})
+
+// WebKit reports the key the IME already handled after compositionend.
+async function imeBackspace(editor) {
+  await editor.evaluate((el) => {
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Backspace',
+        code: 'Backspace',
+        keyCode: 229,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+}
+
+test('cancelling one pinyin letter preserves an empty title until the next real Backspace', async (t) => {
+  const { page, editor } = await setup(t)
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: 'h', selectionStart: 1, selectionEnd: 1 })
+  assert.equal(await editor.locator('h1').textContent(), 'h')
+  await client.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await imeBackspace(editor)
+  assert.deepEqual(await editor.locator('h1').allTextContents(), [''])
+  await page.keyboard.press('Backspace')
+  assert.deepEqual(await editor.locator(':scope > p').allTextContents(), [''])
+})
+
 test('native Backspace after an IME commit deletes one visible character and ignores active composition', async (t) => {
   const { page, editor, raw } = await setup(t)
   await raw(travel, '上文\n\n1. 第一项\n2. ')

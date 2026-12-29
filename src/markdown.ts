@@ -472,6 +472,12 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
     editorProps: {
       attributes: { class: 'paper', spellcheck: 'false', 'aria-label': '笔记正文' },
       handleDOMEvents: {
+        keydown(_view, event) {
+          // WebKit sends the IME's final key after compositionend, with keyCode 229
+          // but isComposing already false. Keep it out of all editor shortcuts
+          // without cancelling the input method's own handling.
+          return event.isComposing || event.keyCode === 229
+        },
         mousedown(view, event) {
           if (event.button !== 0 || !view.editable) return false
           const area = view.dom.parentElement
