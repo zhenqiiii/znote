@@ -26,7 +26,7 @@ export class LocalDoc {
   capture?: (nextMode?: Mode) => void
   limited = false
   missing = false
-  composing = false
+  private inComposition = false
   focus = false
   startWithTitle = false
 
@@ -78,12 +78,27 @@ export class LocalDoc {
     return this.prefix + text.replaceAll('\n', this.newline)
   }
 
+  get composing() {
+    return this.inComposition
+  }
+  set composing(active: boolean) {
+    if (this.inComposition === active) return
+    this.inComposition = active
+    // The last text update can arrive before compositionend, with no further edit.
+    this.scheduleSave()
+  }
+
+  private scheduleSave() {
+    clearTimeout(this.timer)
+    if (!this.composing && !this.error && this.dirty)
+      this.timer = window.setTimeout(() => void this.flush(), 720)
+  }
+
   edit = (text: string | (() => string)) => {
     this.content = text
     this.revision++
     if (this.error && !this.missing && !this.pending && this.text === this.saved) this.error = ''
-    clearTimeout(this.timer)
-    if (!this.error && this.dirty) this.timer = window.setTimeout(() => void this.flush(), 720)
+    this.scheduleSave()
     this.change()
   }
 
@@ -120,12 +135,13 @@ export class LocalDoc {
 
   private async drain() {
     this.error = ''
-    while (this.saved !== this.text) {
+    // A new composition can start while the previous snapshot is being written.
+    while (!this.composing && this.saved !== this.text) {
       const snapshot = this.text
       this.version = await this.folder.write(this.path, this.raw(snapshot), this.version)
       this.saved = snapshot
       this.onSaved(this.path)
     }
-    return true
+    return !this.composing
   }
 }

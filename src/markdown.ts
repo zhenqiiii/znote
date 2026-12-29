@@ -436,9 +436,10 @@ function handlePaperClick(view: EditorView, area: HTMLElement, event: MouseEvent
 }
 
 export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: File) => void) {
-  const { header, body } = splitNote(doc.text)
+  const original = doc.text
+  const { header, body } = splitNote(original)
   const trailing = body.endsWith('\n') ? '\n' : ''
-  const startWithTitle = doc.startWithTitle && !doc.text
+  const startWithTitle = doc.startWithTitle && !original
   const editor = new Editor({
     element,
     extensions: [
@@ -535,10 +536,14 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
     },
     onUpdate: ({ editor }) => {
       doc.edit(() => {
+        // Cancelling composition or undoing every edit restores the original Markdown,
+        // including empty headings and list markers the serializer would normalize.
+        if (editor.state.doc.eq(initialDoc)) return original
         const text = editor.getMarkdown()
         return header + text + (text && !text.endsWith('\n') ? trailing : '')
       })
     },
   })
+  const initialDoc = editor.state.doc
   return editor
 }

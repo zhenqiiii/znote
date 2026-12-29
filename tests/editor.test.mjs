@@ -363,7 +363,7 @@ test('typing in a heading updates only its outline label and structural edits re
   assert.deepEqual(await entries.allTextContents(), ['第一章', '第二章补充', '第三章'])
 })
 
-test('a slow save drains later edits and immediate close saves the last source change', async (t) => {
+async function slowFirstSave(t) {
   const { page } = await desktop(t)
   await page.evaluate(() => {
     const bridge = window.webkit.messageHandlers.znote
@@ -378,10 +378,15 @@ test('a slow save drains later edits and immediate close saves the last source c
   await page.keyboard.press('End')
   await page.keyboard.insertText('甲')
   await page.waitForFunction(() => !!window.finishFirstWrite)
+  const saved = () => page.evaluate(() => window.calls.filter((c) => c.action === 'write').map((c) => c.text))
+  return { page, saved }
+}
+
+test('a slow save drains later edits and immediate close saves the last source change', async (t) => {
+  const { page, saved } = await slowFirstSave(t)
   await page.keyboard.insertText('乙')
   await page.evaluate(() => window.finishFirstWrite())
   await page.locator('.save-text:has-text("已保存")').waitFor()
-  const saved = () => page.evaluate(() => window.calls.filter((c) => c.action === 'write').map((c) => c.text))
   assert.deepEqual(await saved(), ['# 研究计划甲\n', '# 研究计划甲乙\n'])
   await page.getByRole('button', { name: 'Markdown 源码' }).click()
   await page.locator('.cm-content').click()
@@ -389,6 +394,18 @@ test('a slow save drains later edits and immediate close saves the last source c
   await page.keyboard.insertText('# 刚输入的内容')
   assert.equal(await page.evaluate(() => window.znoteClose()), true)
   assert.equal((await saved()).at(-1), '# 刚输入的内容')
+})
+
+test('a slow save that finishes during pinyin input waits for the confirmed character', async (t) => {
+  const { page, saved } = await slowFirstSave(t)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: 'yi', selectionStart: 2, selectionEnd: 2 })
+  await page.evaluate(() => window.finishFirstWrite())
+  await page.locator('.save-text:has-text("未保存")').waitFor()
+  assert.deepEqual(await saved(), ['# 研究计划甲\n'])
+  await client.send('Input.insertText', { text: '乙' })
+  await page.locator('.save-text:has-text("已保存")').waitFor()
+  assert.deepEqual(await saved(), ['# 研究计划甲\n', '# 研究计划甲乙\n'])
 })
 
 const waitForTheme = (page, theme) =>
@@ -2742,6 +2759,29 @@ test('cancelling one pinyin letter preserves an empty title until the next real 
   assert.deepEqual(await editor.locator('h1').allTextContents(), [''])
   await page.keyboard.press('Backspace')
   assert.deepEqual(await editor.locator(':scope > p').allTextContents(), [''])
+})
+
+test('autosave skips pending pinyin and cancelling keeps the original Markdown and empty heading', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const original = '* 正文\n\n## '
+  await raw(travel, original)
+  await page.reload()
+  await editor.locator('h2').click()
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: 'han', selectionStart: 3, selectionEnd: 3 })
+  assert.equal(await editor.locator('h2').textContent(), 'han')
+  await page.waitForTimeout(1000)
+  assert.equal(await raw(travel), original)
+  await client.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await imeBackspace(editor)
+  await save()
+  assert.equal(await raw(travel), original)
+  await page.reload()
+  await editor.locator('h2').click()
+  await client.send('Input.imeSetComposition', { text: 'han', selectionStart: 3, selectionEnd: 3 })
+  await client.send('Input.insertText', { text: '汉' })
+  await page.locator('.save-text:has-text("已保存")').waitFor()
+  assert.match(await raw(travel), /## 汉$/)
 })
 
 test('native Backspace after an IME commit deletes one visible character and ignores active composition', async (t) => {
