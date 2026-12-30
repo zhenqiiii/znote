@@ -825,6 +825,10 @@ main[hidden] {
   color: inherit;
   font-weight: 700;
 }
+.paper :is(sup, sub) {
+  font-size: 0.75em;
+  line-height: 0;
+}
 .paper > :first-child,
 .paper li > div > :first-child {
   margin-top: 0;
@@ -1600,6 +1604,9 @@ dialog select {
   border-radius: 11px;
   padding: 5px 6px;
   width: max-content;
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  justify-content: center;
   box-shadow: var(--shadow);
 }
 .formats[data-open] {
@@ -1675,14 +1682,12 @@ dialog select {
   padding: 0 7px;
   gap: 3px;
 }
-@media (max-width: 600px) {
-  .formats {
-    max-width: calc(100vw - 14px);
-    flex-wrap: wrap;
-    justify-content: center;
-  }
+@media (max-width: 616px) {
   .formats .tool {
     width: 25px;
+  }
+  .formats .tool:has(svg + svg) {
+    width: 34px;
   }
   .formats .tool.blocktype {
     width: 64px;

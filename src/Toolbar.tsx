@@ -21,6 +21,8 @@ import {
   Quote,
   Redo2,
   Strikethrough,
+  Subscript,
+  Superscript,
   Table2,
   Underline,
   Undo2,
@@ -166,6 +168,18 @@ export const Toolbar = memo(function Toolbar({ editor: e }: { editor: Editor }) 
           icon={Strikethrough}
           on={e.isActive('strike')}
           onClick={() => run().toggleStrike().run()}
+        />
+        <Tool
+          label="上标"
+          icon={Superscript}
+          on={e.isActive('textPosition', { tag: 'sup' })}
+          onClick={() => run().toggleMark('textPosition', { tag: 'sup' }).run()}
+        />
+        <Tool
+          label="下标"
+          icon={Subscript}
+          on={e.isActive('textPosition', { tag: 'sub' })}
+          onClick={() => run().toggleMark('textPosition', { tag: 'sub' }).run()}
         />
         <Tool label="行内代码" icon={Code} on={e.isActive('code')} onClick={() => run().toggleCode().run()} />
         <div className="pop">

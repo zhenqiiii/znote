@@ -1005,6 +1005,106 @@ test('formatting responds on press, survives a short drag and never toggles twic
   assert.ok(note.includes('测试一下') && note.includes('<u>') && note.includes('https://example.com'), note)
 })
 
+test('superscript and subscript switch, toggle off and save without raising the following text', async (t) => {
+  const { page, by, editor, raw, save, source } = await setup(t)
+  await raw(travel, '面积 x2\n\nH2')
+  await page.reload()
+  const lines = editor.locator('p')
+  const selectLast = async (line) => {
+    await line.click()
+    await line.evaluate((p) => {
+      const text = p.firstChild
+      getSelection().setBaseAndExtent(text, text.length - 1, text, text.length)
+    })
+  }
+  await selectLast(lines.first())
+  const height = (await lines.first().boundingBox()).height
+  await by('下标').click()
+  assert.equal(await by('下标').getAttribute('aria-pressed'), 'true')
+  await by('上标').click()
+  assert.equal(await by('上标').getAttribute('aria-pressed'), 'true')
+  assert.equal(await by('下标').getAttribute('aria-pressed'), 'false')
+  assert.equal(await editor.locator('sub').count(), 0)
+  assert.equal(await lines.first().locator('sup').textContent(), '2')
+  assert.equal((await lines.first().boundingBox()).height, height)
+  await by('上标').click()
+  assert.equal(await editor.locator('sup,sub').count(), 0)
+  await by('上标').click()
+  await selectLast(lines.last())
+  await by('下标').click()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.insertText('O')
+  await save()
+  const stored = '面积 x<sup>2</sup>\n\nH<sub>2</sub>O'
+  assert.equal(await raw(travel), stored)
+  const check = async (view) => {
+    assert.deepEqual(await view.locator('p').allTextContents(), ['面积 x2', 'H2O'])
+    assert.deepEqual(
+      await view
+        .locator('sup,sub')
+        .evaluateAll((els) => els.map((el) => [el.textContent, getComputedStyle(el).verticalAlign])),
+      [
+        ['2', 'super'],
+        ['2', 'sub'],
+      ],
+    )
+  }
+  await page.reload()
+  await editor.locator('sub').waitFor()
+  await check(editor)
+  await by('阅读预览').click()
+  await page.locator('.preview sub').waitFor()
+  await check(page.locator('.preview'))
+  await by('Markdown 源码').click()
+  assert.match(await source.textContent(), /H<sub>2<\/sub>O/)
+  await by('富文本编辑').click()
+  await editor.locator('sup').waitFor()
+  await check(editor)
+})
+
+test('adjacent scripts preserve rich formatting and undo as a single change', async (t) => {
+  const { page, by, editor, raw, save } = await setup(t)
+  const original = '第x<sub>i</sub><sup>2</sup>项\n\n前**<sup>注</sup>**后'
+  await raw(travel, original)
+  await page.reload()
+  await editor.locator('strong').waitFor()
+  assert.equal(await editor.locator('strong').textContent(), '注')
+  assert.deepEqual(await editor.locator('sup').allTextContents(), ['2', '注'])
+  await editor.locator('sub').click()
+  await editor.locator('sub').evaluate((el) => getSelection().selectAllChildren(el))
+  await by('上标').click()
+  assert.equal(await editor.locator('sup').first().textContent(), 'i2')
+  await page.keyboard.press(mod + 'z')
+  assert.equal(await editor.locator('sub').textContent(), 'i')
+  await page.keyboard.press(mod + 'Shift+z')
+  assert.equal(await editor.locator('sub').count(), 0)
+  await page.keyboard.press(mod + 'z')
+  await by('文字颜色').click()
+  await by('红色').click()
+  await save()
+  await page.reload()
+  await editor.locator('sub').waitFor()
+  assert.equal(await editor.locator('sub').textContent(), 'i')
+  assert.equal(await editor.locator('sub').evaluate((el) => getComputedStyle(el).color), 'rgb(205, 73, 61)')
+  assert.deepEqual(await editor.locator('sup').allTextContents(), ['2', '注'])
+  await editor.locator('sub').click()
+  await editor.locator('sub').evaluate((el) => getSelection().selectAllChildren(el))
+  await by('清除文字格式').click()
+  assert.equal(await editor.locator('sub').count(), 0)
+  assert.equal(await editor.locator('p').first().textContent(), '第xi2项')
+})
+
+test('script markup with extra attributes or nested positions stays protected', async (t) => {
+  const { page, raw, editor } = await setup(t)
+  for (const text of ['注<sup id="n1">1</sup>', 'x<sup>a<sub>b</sub></sup>']) {
+    await raw(travel, text)
+    await page.reload()
+    await page.locator('.preview sup').waitFor()
+    assert.equal(await editor.count(), 0)
+    assert.equal(await raw(travel), text)
+  }
+})
+
 test('Chinese italics are visible, survive save and preview, and can be toggled from the keyboard', async (t) => {
   const { page, editor, by, raw, save } = await setup(t)
   const text = '中文斜体测试'
@@ -1057,6 +1157,12 @@ test('the formatting bar tracks a selection when a short note is zoomed', async 
     })
     assert.ok(gap > 8 && gap < 12, 'toolbar gap: ' + gap)
   }
+  await page.setViewportSize({ width: 740, height: 780 })
+  for (let i = 0; i < 7; i++) await page.keyboard.press(mod + '=')
+  await page.waitForFunction(() => {
+    const rect = document.querySelector('.formats[data-open]')?.getBoundingClientRect()
+    return rect && rect.left >= 0 && rect.right <= innerWidth
+  })
 })
 
 test('moving an image keeps a single selection and never collapses other images', async (t) => {

@@ -91,6 +91,40 @@ function inlineHTML(tag: 'span' | 'mark') {
   })
 }
 
+// One mark keeps the two positions mutually exclusive. Typing after an
+// exponent or index resumes on the baseline.
+const textPosition = Mark.create({
+  name: 'textPosition',
+  priority: 105,
+  inclusive: false,
+  addAttributes: () => ({ tag: { default: 'sup', rendered: false } }),
+  parseHTML: () => [
+    { tag: 'sup', attrs: { tag: 'sup' } },
+    { tag: 'sub', attrs: { tag: 'sub' } },
+  ],
+  renderHTML: ({ mark }) => [mark.attrs.tag === 'sub' ? 'sub' : 'sup', 0],
+  renderMarkdown(node, h) {
+    const tag = node.attrs?.tag === 'sub' ? 'sub' : 'sup'
+    return '<' + tag + '>' + h.renderChildren(node) + '</' + tag + '>'
+  },
+  markdownTokenizer: {
+    name: 'textPosition',
+    level: 'inline',
+    start: (src) => src.search(/<(?:sup|sub)\s*>/i),
+    tokenize(src, _, h) {
+      const match = /^<(sup|sub)\s*>([\s\S]+?)<\/\1>/i.exec(src)
+      if (!match) return
+      return {
+        type: 'textPosition',
+        raw: match[0],
+        tag: match[1].toLowerCase(),
+        tokens: h.inlineTokens(match[2]),
+      }
+    },
+  },
+  parseMarkdown: (t, h) => h.applyMark('textPosition', h.parseInline(t.tokens || []), { tag: t.tag }),
+})
+
 // Preserve front matter verbatim and keep richer HTML or unsupported Markdown in source mode.
 export function splitNote(text: string) {
   const header = text.match(/^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n+|$)/)?.[0] ?? ''
@@ -118,18 +152,25 @@ export function requiresPreview(text: string) {
     const tag = item.raw.trim()
     if (item.block && isSizedImage(tag)) return
     if (/^<br\s*\/?>$/i.test(tag)) return
-    const close = /^<\/(span|mark|u)>$/i.exec(tag)
+    const close = /^<\/(span|mark|u|sup|sub)>$/i.exec(tag)
     if (close) {
       if (stack.pop() !== close[1].toLowerCase()) unsupported = true
       return
     }
-    const open = /^<(span|mark|u)(?:\s+style=["']([^"']*)["'])?\s*>$/i.exec(tag)
-    if (!open || (open[2] && (!cleanStyle(open[2]) || open[1] === 'u'))) {
+    const open =
+      /^<(span|mark)(?:\s+style=["']([^"']*)["'])?\s*>$/i.exec(tag) ?? /^<(u|sup|sub)\s*>$/i.exec(tag)
+    if (!open || (open[2] && !cleanStyle(open[2]))) {
       unsupported = true
       return
     }
     const name = open[1].toLowerCase()
-    if (stack.includes(name)) unsupported = true
+    // Nested positions cannot be represented by a single textPosition mark.
+    if (
+      stack.includes(name) ||
+      (name === 'sup' && stack.includes('sub')) ||
+      (name === 'sub' && stack.includes('sup'))
+    )
+      unsupported = true
     stack.push(name)
   })
   return unsupported || stack.length > 0
@@ -456,6 +497,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       richSearch,
       inlineHTML('span'),
       inlineHTML('mark'),
+      textPosition,
       TaskList,
       TaskItem.configure({ nested: true, a11y: { checkboxLabel: (node) => '待办事项 ' + node.textContent } }),
       TableKit,

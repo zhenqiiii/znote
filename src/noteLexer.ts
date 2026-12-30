@@ -7,12 +7,12 @@ import { Lexer, Tokenizer, type MarkedOptions } from 'marked'
 class NoteTokenizer<Output, Render> extends Tokenizer<Output, Render> {
   override emStrong(src: string, masked: string, previous?: string) {
     if (src[0] === '*') {
-      if (/^\*{1,3}<(?:span|mark|u)\b/i.test(src)) previous = ''
+      if (/^\*{1,3}<(?:span|mark|u|sup|sub)\b/i.test(src)) previous = ''
       if (src.includes('</')) {
         masked = masked
           .slice(-src.length)
           .replace(/\](?=\*)/g, (end, index: number) =>
-            /<\/(?:span|mark|u)>$/i.test(src.slice(Math.max(0, index - 7), index + 1)) ? 'a' : end,
+            /<\/(?:span|mark|u|sup|sub)>$/i.test(src.slice(Math.max(0, index - 7), index + 1)) ? 'a' : end,
           )
       }
     }
