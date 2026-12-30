@@ -1614,8 +1614,9 @@ async function desktop(t, automatic = false, blank = false) {
         write()
         return true
       }
+      if ((action === 'workspace' || action === 'newWindow') && path.includes('已移动'))
+        throw Error('无法打开这个目录')
       if (action === 'workspace') {
-        if (path.includes('已移动')) throw Error('无法打开这个目录')
         id = path
         if (window.openSync) {
           window.syncState = { config: window.openSync }
@@ -1689,11 +1690,16 @@ async function desktop(t, automatic = false, blank = false) {
   await page.goto(origin)
   await page.locator(blank ? '.blank .primary' : '.ProseMirror h1').waitFor()
   const menu = () => page.locator('.vault-btn').click()
+  const pick = async (path) => {
+    await page.evaluate((path) => (window.picked = path), path)
+    await menu()
+    await page.locator('.folder-picker > button', { hasText: '打开文件夹' }).click()
+  }
   const updates = async () => {
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.locator('.settings-page .updates').waitFor()
   }
-  return { page, menu, updates }
+  return { page, menu, pick, updates }
 }
 
 test('the Mac wheel area follows the visible note without sending updates while scrolling', async (t) => {
@@ -1753,7 +1759,7 @@ test('the settings page scrolls within a small desktop window and keeps the back
 })
 
 test('file order covers all six choices, child folders, saves and workspace persistence', async (t) => {
-  const { page, menu } = await desktop(t)
+  const { page, pick } = await desktop(t)
   await page.evaluate(() => {
     window.entries = {
       '': [
@@ -1811,8 +1817,7 @@ test('file order covers all six choices, child folders, saves and workspace pers
   await page.keyboard.insertText('更新')
   await page.locator('.save-text').click()
   await check('笔记.md,10.md,2.md', 'A')
-  await menu()
-  await page.getByTitle('/实验/research').click()
+  await pick('/实验/research')
   await page.locator('.paper h1').waitFor({ state: 'detached' })
   await by('文件排序').click()
   assert.equal(await by('文件名 升序').getAttribute('aria-pressed'), 'true')
@@ -1847,7 +1852,7 @@ test('desktop migrates every legacy space once before opening files and keeps ne
 })
 
 test('workspace names follow full paths across switches and reloads without renaming files', async (t) => {
-  const { page, menu } = await desktop(t)
+  const { page, menu, pick } = await desktop(t)
   const a = '/论文/research',
     b = '/实验/research',
     win = 'C:\\Users\\Student\\Documents\\科研记录'
@@ -1878,7 +1883,8 @@ test('workspace names follow full paths across switches and reloads without rena
   assert.equal(await page.evaluate(() => sessionStorage.states), state)
   assert.ok(
     await page.evaluate(
-      () => !window.calls.some((c) => ['workspace', 'rename', 'write', 'create'].includes(c.action)),
+      () =>
+        !window.calls.some((c) => ['workspace', 'newWindow', 'rename', 'write', 'create'].includes(c.action)),
     ),
   )
   await page.reload()
@@ -1889,6 +1895,9 @@ test('workspace names follow full paths across switches and reloads without rena
   assert.equal(await page.getByTitle(b).locator('.workspace-path').textContent(), b)
   assert.match(await page.getByTitle(win).innerText(), /研究 \/ 2026/)
   await page.getByTitle(b).click()
+  assert.equal(await page.evaluate(() => window.calls.find((c) => c.action === 'newWindow')?.path), b)
+  assert.equal(await title.textContent(), '论文精读')
+  await pick(b)
   await page.locator('.blank h2').waitFor()
   assert.equal(await title.textContent(), '实验记录')
   assert.equal(await page.locator('.blank h2').textContent(), '实验记录')
@@ -1898,14 +1907,10 @@ test('workspace names follow full paths across switches and reloads without rena
   await page.locator('dialog').waitFor({ state: 'detached' })
   assert.equal(await title.textContent(), 'research')
   assert.deepEqual(await preferences(), { [a]: '论文精读', [win]: '研究 / 2026' })
-  await menu()
-  await page.getByTitle(a).click()
+  await pick(a)
   await page.locator('.paper h1').waitFor()
   assert.equal(await title.textContent(), '论文精读')
-  assert.deepEqual(
-    await page.evaluate(() => window.calls.filter((c) => c.action === 'workspace').map((c) => c.path)),
-    [b, a],
-  )
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'pick').length), 2)
 })
 
 test('empty names, cancelled edits and failed writes keep the current workspace name', async (t) => {
@@ -1950,21 +1955,19 @@ test('renaming the sample space preserves the real sample folder and note', asyn
 })
 
 test('attachment settings are per workspace and survive a switch with the same directory name', async (t) => {
-  const { page, menu } = await desktop(t)
+  const { page, pick } = await desktop(t)
   const first = await attachmentSettings(page)
   await first.choice.selectOption('shared')
   await first.name.fill('资料/图片')
   await first.save()
-  await menu()
-  await page.getByTitle('/实验/research').click()
+  await pick('/实验/research')
   await page.locator('.blank h2').waitFor()
   const second = await attachmentSettings(page)
   assert.equal(await second.choice.inputValue(), 'nested')
   assert.equal(await second.name.inputValue(), 'assets')
   await second.choice.selectOption('root')
   await second.save()
-  await menu()
-  await page.getByTitle('/论文/research').click()
+  await pick('/论文/research')
   await page.locator('.paper h1').waitFor()
   const again = await attachmentSettings(page)
   assert.equal(await again.choice.inputValue(), 'shared')
@@ -1975,7 +1978,7 @@ test('attachment settings are per workspace and survive a switch with the same d
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'create').length), 0)
 })
 
-test('a workspace switch waits for pending favorite changes', async (t) => {
+test('opening a workspace window waits for pending favorite changes in the original window', async (t) => {
   const { page, menu } = await desktop(t)
   await page.evaluate(async () => {
     await window.znoteClose()
@@ -1985,18 +1988,18 @@ test('a workspace switch waits for pending favorite changes', async (t) => {
   await page.waitForFunction(() => !!window.resumeWrite)
   await menu()
   await page.getByTitle('/实验/research').click()
-  assert.ok(!(await page.evaluate(() => window.calls.some((c) => c.action === 'workspace'))))
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'newWindow')), false)
   await page.evaluate(() => {
     window.holdWrites = false
     window.resumeWrite()
   })
-  await page.locator('.paper h1').waitFor({ state: 'detached' })
-  await menu()
-  await page.getByTitle('/论文/research').click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'newWindow'))
+  assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.states)['/论文/research'].stars), [])
+  await page.reload()
   await page.getByTitle('收藏', { exact: true }).waitFor()
 })
 
-test('workspaces fit, scroll, disambiguate names and switch back to the last note', async (t) => {
+test('the workspace list scrolls and keeps the original space selected after failures and new windows', async (t) => {
   const { page, menu } = await desktop(t)
   await menu()
   const list = page.locator('.workspaces')
@@ -2028,34 +2031,40 @@ test('workspaces fit, scroll, disambiguate names and switch back to the last not
   await page.getByRole('button', { name: '从笔记空间中移除 /已移动/文献综述' }).click()
   await list.getByTitle('/已移动/文献综述').waitFor({ state: 'detached' })
   await list.getByTitle('/实验/research').click()
-  await page.locator('.paper h1').waitFor({ state: 'detached' })
   await menu()
-  assert.equal(await current.getAttribute('title'), '/实验/research')
+  assert.equal(await current.getAttribute('title'), '/论文/research')
   assert.equal(await list.locator('.workspace-open').first().getAttribute('title'), '/论文/research')
   await list.getByTitle('/论文/research').click()
   await page.locator('.paper h1').waitFor()
   assert.deepEqual(
-    await page.evaluate(() => window.calls.filter((c) => c.action === 'workspace').map((c) => c.token)),
-    ['1', '1', '2'],
+    await page.evaluate(() =>
+      window.calls.filter((c) => ['workspace', 'newWindow', 'forget'].includes(c.action)),
+    ),
+    [
+      { action: 'newWindow', path: '/已移动/文献综述', token: '1' },
+      { action: 'forget', path: '/已移动/文献综述', token: '1' },
+      { action: 'newWindow', path: '/实验/research', token: '1' },
+    ],
   )
 })
 
 test('failed save keeps the current folder and blocks restart until edits are safe', async (t) => {
-  const { page, menu } = await desktop(t)
+  const { page, menu, pick } = await desktop(t)
   await page.evaluate(() => (window.failSave = true))
   await page.locator('.paper h1').click()
   await page.keyboard.insertText('未保存')
   await menu()
   await page.getByTitle('/实验/research').click()
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'newWindow'))
+  await pick('/实验/research')
   await page.waitForFunction(() => window.calls.some((c) => c.action === 'write'))
   assert.equal(await page.evaluate(() => window.znoteClose()), false)
-  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'workspace')), false)
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'pick')), false)
   assert.ok((await page.locator('.paper h1').textContent()).includes('未保存'))
   assert.equal(await page.locator('.work').evaluate((el) => el.inert), false)
   await page.evaluate(() => (window.failSave = false))
-  await menu()
-  await page.getByTitle('/实验/research').click()
-  await page.waitForFunction(() => window.calls.some((c) => c.action === 'workspace'))
+  await pick('/实验/research')
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'pick'))
   assert.ok(
     await page.evaluate(() =>
       window.calls
@@ -3768,8 +3777,8 @@ test('divider bursts reuse dimensions, preserve the grab offset and commit the r
   await page.waitForFunction(() => document.querySelector('.divider.x').ariaValueNow === '45')
 })
 
-async function syncUI(t) {
-  const { page, menu } = await desktop(t)
+async function syncUI(t, blank = false) {
+  const { page, menu } = await desktop(t, false, blank)
   const by = (name) => page.getByRole('button', { name, exact: true })
   const calls = () =>
     page.evaluate(() => window.calls.filter((c) => c.action === 'sync').map((c) => c.sync.op))
@@ -4096,15 +4105,38 @@ test('typed TeX formulas leave code alone and invalid expressions stay readable'
   assert.ok((await raw(travel)).includes('$$x_2$$'))
 })
 
-test('workspace menu groups actions and opens a separate window without replacing tabs', async (t) => {
+test('opening a workspace window keeps the original sync session active', async (t) => {
+  const { page, calls, connect, indicator } = await syncUI(t)
+  await connect()
+  const previous = await calls()
+  await page.locator('.vault-btn').click()
+  await page.getByTitle('/实验/research').press('Enter')
+  await page.waitForFunction(() => window.calls.some((c) => c.action === 'newWindow'))
+  assert.deepEqual(await calls(), previous)
+  await indicator.click()
+  await page.getByRole('button', { name: '立即同步', exact: true }).click()
+  await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 2)
+  assert.deepEqual((await calls()).slice(-3), ['plan', 'apply', 'push'])
+})
+
+test('selecting a workspace row opens its own window and preserves the original editor and undo history', async (t) => {
   const { page, menu } = await desktop(t)
+  const heading = page.locator('.ProseMirror h1')
+  await heading.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('草稿')
   await menu()
   assert.deepEqual(await page.locator('.folder-picker > small').allTextContents(), [
     '笔记空间',
     '打开空间',
     '当前空间 · research',
   ])
-  await page.getByRole('button', { name: '在新窗口打开 /实验/research' }).click()
+  await page.getByTitle('/实验/research').click()
+  assert.equal(await heading.innerText(), '研究计划草稿')
+  assert.equal(await page.locator('.folder-picker').count(), 0)
+  await heading.click()
+  await page.keyboard.press(mod + 'z')
+  assert.equal(await heading.innerText(), '研究计划')
   await menu()
   assert.equal(await page.getByText('在新窗口打开文件夹…').count(), 0)
   await page.getByRole('button', { name: '新建窗口', exact: true }).click()
@@ -4406,7 +4438,7 @@ test('GitHub cloning asks for the address before picking a location and never sw
 })
 
 async function openSyncSpace(t, options = {}) {
-  const ui = await syncUI(t)
+  const ui = await syncUI(t, true)
   const { page } = ui
   await page.evaluate((opts) => {
     window.openSync = {
@@ -4565,7 +4597,21 @@ test('a new window stays blank until the user opens a folder and cancel leaves i
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.action === 'pick').length), 2)
 })
 
-test('a blank window opens existing spaces directly and accepts standalone Markdown without persisting a workspace', async (t) => {
+test('an empty window opens the selected workspace in place and restores its last note', async (t) => {
+  const { page, menu } = await desktop(t, false, true)
+  await menu()
+  await page.getByTitle('/论文/research').click()
+  await page.locator('.sidebar .vault-btn[title="research"]').waitFor()
+  assert.equal(await page.locator('.ProseMirror h1').innerText(), '研究计划')
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls.filter((c) => ['workspace', 'newWindow', 'pick'].includes(c.action)),
+    ),
+    [{ action: 'workspace', path: '/论文/research', token: '1' }],
+  )
+})
+
+test('selecting a workspace leaves standalone Markdown open in its original window', async (t) => {
   const { page, menu } = await desktop(t, false, true)
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent('znote:open', { detail: ['/临时/读书.md'] })),
@@ -4586,8 +4632,12 @@ test('a blank window opens existing spaces directly and accepts standalone Markd
     false,
   )
   await menu()
-  await page.locator('.workspace-open[title="/论文/research"]').click()
-  await page.locator('.sidebar .vault-btn[title="research"]').waitFor()
-  assert.equal(await page.locator('.ProseMirror h1').innerText(), '研究计划')
-  assert.equal(await page.evaluate(() => window.calls.some((c) => c.action === 'pick')), false)
+  await page.getByTitle('/论文/research').click()
+  assert.match(await page.locator('.ProseMirror h1').innerText(), /独立文件/)
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls.filter((c) => ['workspace', 'newWindow', 'pick'].includes(c.action)),
+    ),
+    [{ action: 'newWindow', path: '/论文/research', token: '1' }],
+  )
 })

@@ -43,7 +43,7 @@ export function useWorkspaceNames() {
   return { label, rename }
 }
 
-export type WorkspaceNames = ReturnType<typeof useWorkspaceNames>
+type WorkspaceNames = ReturnType<typeof useWorkspaceNames>
 
 function RenameWorkspace({
   folder,
@@ -120,15 +120,18 @@ function RenameWorkspace({
   )
 }
 
-type Props = {
-  folder: Folder
+export type WorkspaceActions = {
   names: WorkspaceNames
   pick: (sample?: boolean) => void
-  newWindow?: (path?: string) => void
+  newWindow?: () => void
   sync?: () => void
   clone?: () => void
-  reopen: (path: string) => void
+  openWorkspace: (path: string) => void
   forget: (path: string) => void
+}
+
+type Props = WorkspaceActions & {
+  folder: Folder
   open: boolean
   toggle: () => void
   close: () => void
@@ -141,7 +144,7 @@ export function WorkspaceMenu({
   newWindow,
   sync,
   clone,
-  reopen,
+  openWorkspace,
   forget,
   open,
   toggle,
@@ -186,7 +189,7 @@ export function WorkspaceMenu({
                         ref={current ? active : undefined}
                         title={path}
                         aria-current={current ? 'true' : undefined}
-                        onClick={() => !current && reopen(path)}
+                        onClick={() => !current && openWorkspace(path)}
                       >
                         {current ? <Check /> : <FolderIcon />}
                         <span>
@@ -196,16 +199,6 @@ export function WorkspaceMenu({
                           </bdi>
                         </span>
                       </button>
-                      {newWindow && !current && (
-                        <button
-                          className="workspace-action workspace-window"
-                          title="在新窗口打开"
-                          aria-label={'在新窗口打开 ' + path}
-                          onClick={() => newWindow(path)}
-                        >
-                          <AppWindow />
-                        </button>
-                      )}
                       <button
                         className="workspace-action workspace-rename"
                         title="重命名笔记空间"
@@ -240,7 +233,7 @@ export function WorkspaceMenu({
             打开文件夹…<kbd>{shortcut('O')}</kbd>
           </button>
           {newWindow && (
-            <button onClick={() => newWindow()} aria-label="新建窗口">
+            <button onClick={newWindow} aria-label="新建窗口">
               <AppWindow />
               新建窗口<kbd>{newWindowKeys}</kbd>
             </button>

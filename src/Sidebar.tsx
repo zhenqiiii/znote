@@ -61,7 +61,7 @@ import {
   type DragPoint,
 } from './files'
 import { Menu, Tool } from './ui'
-import { WorkspaceMenu, type WorkspaceNames } from './Workspaces'
+import { WorkspaceMenu, type WorkspaceActions } from './Workspaces'
 import { FileOrderMenu, orderEntries, readOrder, type FileOrder } from './FileOrder'
 import { setWorkspaceState, workspaceState } from './preferences'
 import { useTreeDrag } from './useTreeDrag'
@@ -86,7 +86,7 @@ type Props = {
   setFull: (full: boolean) => void
   documents: LocalDoc[]
   jump: (path: string, find: FindRequest) => void
-  names: WorkspaceNames
+  spaces: WorkspaceActions
   savedIn?: { dir: string }
   folder: Folder
   active: string
@@ -95,14 +95,8 @@ type Props = {
   defaultDir: string
   open: (path: string) => void
   split: (path: string, side: 'right' | 'bottom') => void
-  pick: (sample?: boolean) => void
-  newWindow?: (path?: string) => void
   drop: (item: Entry, point: DragPoint) => void
   paste: (dir: string, ticket?: string) => void
-  sync?: () => void
-  clone?: () => void
-  reopen: (path: string) => void
-  forget: (path: string) => void
   openSettings: () => void
   refreshTree: () => void
   showUpdate?: () => void
@@ -505,14 +499,8 @@ export function Sidebar(props: Props) {
     <aside className={'sidebar' + (dragging ? ' moving' : '')} inert={props.collapsed}>
       <div className="side-top" data-drag>
         <WorkspaceMenu
+          {...props.spaces}
           folder={folder}
-          names={props.names}
-          pick={props.pick}
-          newWindow={props.newWindow}
-          sync={props.sync}
-          clone={props.clone}
-          reopen={props.reopen}
-          forget={props.forget}
           open={menu === 'vault'}
           toggle={() => setMenu(menu === 'vault' ? '' : 'vault')}
           close={close}
@@ -583,7 +571,7 @@ export function Sidebar(props: Props) {
             drag={start}
             context={tree.context}
             folder={folder}
-            rootName={props.names.label(folder)}
+            rootName={props.spaces.names.label(folder)}
             query={query}
             hidden={hidden}
             full={props.full}

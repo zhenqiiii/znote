@@ -281,6 +281,13 @@ function App() {
       end()
     }
   }
+
+  function openWorkspace(path: string) {
+    // A window without a workspace can still have standalone files open.
+    if (folder?.blank && !session?.tabs.length) return activate('workspace', path)
+    return newWindow(path)
+  }
+
   useEffect(() => {
     const update = (event: Event) => {
       const { workspaces } = (event as CustomEvent).detail
@@ -757,9 +764,10 @@ function App() {
   const spaces = {
     names,
     pick: (sample?: boolean) => activate(sample ? 'sample' : 'pick'),
-    newWindow: folder?.newWindow ? newWindow : undefined,
+    newWindow: folder?.newWindow ? () => newWindow() : undefined,
+    sync: sync ? () => sync.open() : undefined,
     clone: native && folder?.token ? () => setCloning(true) : undefined,
-    reopen: (path: string) => activate('workspace', path),
+    openWorkspace,
     forget,
   }
   return (
@@ -772,7 +780,7 @@ function App() {
       {folder && !folder.blank && (
         <Sidebar
           key={folder.id}
-          {...spaces}
+          spaces={spaces}
           folder={folder}
           full={full}
           setFull={setFull}
@@ -788,7 +796,6 @@ function App() {
           split={(p, side) => navigate(p, undefined, false, undefined, side)}
           drop={copyFile}
           paste={pasteFile}
-          sync={sync ? () => sync.open() : undefined}
           openSettings={() => openSettings('files')}
           showUpdate={updates.ready ? () => openSettings('updates') : undefined}
           collapsed={hide}

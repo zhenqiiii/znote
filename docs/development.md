@@ -45,7 +45,9 @@ Mac 使用 `~/Library/Application Support/Znote/`，Windows 使用 `%LOCALAPPDAT
 
 首次启动先读取 Mac 的旧系统偏好或 Windows 的 `last-folder.txt` 和 `updates-disabled`。Windows 沿用原来的 `workspaces.json`。[界面启动代码](../src/preferences.ts) 再导入旧版网页存储中的偏好、收藏和上次打开的文件，包括当前没有挂载的空间。迁移只复制记录，只有系统文件夹选择器和原来的空间列表可以授权访问目录。
 
-所有记录写入成功后，程序在 `settings.json` 中写入 `storageVersion: 1`。迁移中断后，程序下次启动会补齐尚未写入的记录。切换空间或退出之前，界面会等待笔记和配置写入完成。测试时使用独立的临时目录，运行 `npm test` 和 `npm run test:win` 可检查迁移、重复启动和损坏文件保护。
+所有记录写入成功后，程序在 `settings.json` 中写入 `storageVersion: 1`。迁移中断后，程序下次启动会补齐尚未写入的记录。测试时使用独立的临时目录，运行 `npm test` 和 `npm run test:win` 可检查迁移、重复启动和损坏文件保护。
+
+选择已添加的空间时，界面通过 `newWindow` 把路径交给桌面端，由桌面端查找已有窗口或打开新窗口。只有尚未载入空间且没有标签页的空白窗口会通过 `workspace` 直接载入所选目录。在当前窗口换目录或退出之前，界面会等待笔记和配置写入完成。
 
 ## 自动更新
 
