@@ -518,6 +518,77 @@ test('appearance follows a live system change, honors overrides and survives des
   assert.equal(await page.evaluate(() => window.calls.some((call) => call.action === 'write')), false)
 })
 
+test('accent follows the chosen mode, persists and listens to other windows without saving again', async (t) => {
+  const { page, updates } = await desktop(t)
+  const color = () => page.locator('.ProseMirror').evaluate((el) => getComputedStyle(el).caretColor)
+  const option = (name) => page.getByRole('radio', { name })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await waitForTheme(page, 'light')
+  const original = await color()
+  await updates()
+  assert.ok(await option('松石绿').isChecked())
+  await option('松石绿').press('ArrowRight')
+  assert.ok(await option('湖蓝').isChecked())
+  const blue = await color()
+  assert.notEqual(blue, original)
+  await option('深色').check()
+  assert.notEqual(await color(), blue)
+  await page.keyboard.press('Escape')
+  assert.ok(await page.evaluate(() => window.znoteClose()))
+  assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.settings).accent), 'blue')
+  await page.reload()
+  await page.locator('.ProseMirror').waitFor()
+  await updates()
+  assert.ok(await option('湖蓝').isChecked())
+  await option('浅色').check()
+  assert.equal(await color(), blue)
+  await page.evaluate(() => {
+    for (const accent of ['teal', 'invalid'])
+      window.dispatchEvent(new CustomEvent('znote:accent', { detail: { accent } }))
+  })
+  await page.waitForFunction(() => document.documentElement.dataset.accent === 'teal')
+  assert.ok(await option('松石绿').isChecked())
+  assert.equal(await color(), original)
+  assert.equal(
+    await page.evaluate(() => window.calls.some((call) => call.action === 'write' || call.prefs?.accent)),
+    false,
+  )
+})
+
+test('sidebar surfaces and hover colors follow the accent in both modes', async (t) => {
+  const { page, by } = await setup(t)
+  const background = (selector) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor)
+  const row = page.locator('.sidebar .row:not(.current)').first()
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await waitForTheme(page, colorScheme)
+    const canvas = await background('html')
+    let previous
+    for (const name of ['湖蓝', '玫瑰红']) {
+      await by('设置').click()
+      await page.getByRole('radio', { name }).check()
+      await by('返回笔记').click()
+      await row.hover()
+      const side = await background('.sidebar')
+      const hover = await background('.sidebar .row:hover')
+      const current = await background('.sidebar .row.current')
+      assert.equal(new Set([side, hover, current]).size, 3)
+      assert.equal(await background('html'), canvas)
+      await by('设置').hover()
+      assert.equal(await background('.settings-button'), hover)
+      if (previous) {
+        assert.notEqual(side, previous.side)
+        assert.notEqual(hover, previous.hover)
+      }
+      previous = { side, hover }
+    }
+  }
+})
+
 test('theme changes recolor the current editor, preview and source without modifying note colors', async (t) => {
   const { page, editor, by, raw, source } = await setup(t)
   const text = await raw(travel)
@@ -986,6 +1057,94 @@ test('the formatting bar tracks a selection when a short note is zoomed', async 
     })
     assert.ok(gap > 8 && gap < 12, 'toolbar gap: ' + gap)
   }
+})
+
+test('moving an image keeps a single selection and never collapses other images', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const a = '<img src="京都秋色.jpg" alt="大图" width="748">'
+  const b = '<img src="京都秋色.jpg" alt="小图" title="秋天" width="152">'
+  const before = ['上文', a, '手算', '给出例子', b, '后文'].join('\n\n')
+  const after = ['上文', b, a, '手算', '给出例子', '后文'].join('\n\n')
+  await raw(travel, before)
+  await page.reload()
+  const images = editor.locator('.note-image img[src]')
+  const selected = editor.locator('.note-image.ProseMirror-selectednode img')
+  const outlines = () =>
+    images.evaluateAll((els) =>
+      els.filter((el) => getComputedStyle(el.parentElement).outlineStyle !== 'none').map((el) => el.alt),
+    )
+  await images.nth(1).waitFor()
+  await images.evaluateAll((els) => Promise.all(els.map((el) => el.decode())))
+  await images.first().click()
+  await images.nth(1).hover()
+  assert.deepEqual(await outlines(), ['大图'])
+  const large = await images.first().boundingBox()
+  const small = await images.nth(1).boundingBox()
+  await editor.evaluate((el) => {
+    window.heights = []
+    el.editor.on('transaction', ({ transaction }) => {
+      if (transaction.docChanged)
+        window.heights.push(el.querySelector('img[alt="大图"]').getBoundingClientRect().height)
+    })
+  })
+  await page.mouse.move(small.x + 40, small.y + 22)
+  await page.mouse.down()
+  await page.mouse.move(large.x + 50, large.y + large.height * 0.4, { steps: 10 })
+  await page.locator('.image-drop-line').waitFor()
+  assert.ok((await page.locator('.image-drop-line').boundingBox()).y < large.y)
+  assert.deepEqual(await page.evaluate(() => window.heights), [])
+  await page.mouse.up()
+  assert.deepEqual(await page.evaluate(() => window.heights), [large.height])
+  assert.equal(await page.locator('.image-drag-preview,.image-drop-line').count(), 0)
+  assert.equal(await selected.getAttribute('alt'), '小图')
+  await images.nth(1).hover()
+  assert.deepEqual(await outlines(), ['小图'])
+  const resize = await dragImage(page, 'right', 1)
+  await resize.move(-50)
+  assert.deepEqual(await outlines(), ['大图'])
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await save()
+  assert.equal(await raw(travel), after)
+  await page.keyboard.press(mod + 'z')
+  await save()
+  assert.equal(await raw(travel), before)
+  await page.keyboard.press(mod + 'Shift+z')
+  await save()
+  assert.equal(await raw(travel), after)
+})
+
+test('image drags scroll at the edge, cancel on Escape or outside the note and move down by one gap', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const img = '<img src="京都秋色.jpg" alt="图" width="300">'
+  const body = '\n\n后文'.repeat(50)
+  await raw(travel, img + '\n\n说明' + body)
+  await page.reload()
+  const image = editor.locator('.note-image img[src]')
+  await image.evaluate((el) => el.decode())
+  const area = page.locator('.area.rich')
+  const { x, y, height } = await area.boundingBox()
+  const start = async () => {
+    await image.hover()
+    await page.mouse.down()
+  }
+  await start()
+  await page.mouse.move(x + 150, y + height - 4)
+  await page.waitForFunction(() => document.querySelector('.area.rich').scrollTop > 60)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  assert.equal(await page.locator('.image-drag-preview,.image-drop-line').count(), 0)
+  await area.evaluate((el) => (el.scrollTop = 0))
+  await start()
+  await page.mouse.move(x + 100, y - 10)
+  await page.mouse.up()
+  assert.equal(await editor.locator('.note-image:first-child').count(), 1)
+  const caption = await editor.locator('p').first().boundingBox()
+  await start()
+  await page.mouse.move(caption.x + 10, caption.y + caption.height - 3, { steps: 5 })
+  await page.mouse.up()
+  await save()
+  assert.equal(await raw(travel), '说明\n\n' + img + body)
 })
 
 async function dragImage(page, direction = 'right', index = 0) {

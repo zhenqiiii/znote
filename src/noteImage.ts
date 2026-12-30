@@ -64,6 +64,12 @@ export function refreshImages(target: ImageTarget, data: Picture) {
   }
 }
 
+function showImage(el: HTMLImageElement, src: string, doc: LocalDoc, data: Picture) {
+  linked.set(el, { src, data, doc })
+  el.src = data.content
+  el.classList.remove('missing')
+}
+
 export function fillImage(el: HTMLImageElement, src: string, doc: LocalDoc) {
   el.alt ||= src
   el.removeAttribute('src')
@@ -72,9 +78,7 @@ export function fillImage(el: HTMLImageElement, src: string, doc: LocalDoc) {
   return resolveImage(doc.folder, doc.path, src)
     .then((data) => {
       if (data) {
-        linked.set(el, { src, data, doc })
-        el.src = data.content
-        el.classList.remove('missing')
+        showImage(el, src, doc, data)
         return el.decode()
       }
     })
@@ -110,13 +114,32 @@ export function noteImage(doc: LocalDoc) {
       )
     },
     addNodeView() {
+      // Moving a block can rebuild adjacent views too. Reuse only images still
+      // mounted in this editor, including ones replaced in the same update.
+      const mounted = new Map<string, Set<HTMLImageElement>>()
       return (props) => {
         const image = document.createElement('img')
         const { src, alt, title } = props.node.attrs
-        image.alt = alt || ''
-        image.title = title || ''
-        fillImage(image, src || '', doc)
-        return resizableImage(image, props)
+        image.alt = alt || src || ''
+        image.title = title || src || ''
+        const copies = mounted.get(src) ?? new Set<HTMLImageElement>()
+        const previous = copies.values().next().value
+        const data = previous?.hasAttribute('src') && linked.get(previous)?.data
+        if (data) showImage(image, src, doc, data)
+        else void fillImage(image, src || '', doc)
+        copies.add(image)
+        mounted.set(src, copies)
+        const view = resizableImage(image, props)
+        return {
+          ...view,
+          destroy() {
+            view.destroy?.()
+            queueMicrotask(() => {
+              copies.delete(image)
+              if (!copies.size) mounted.delete(src)
+            })
+          },
+        }
       }
     },
   })

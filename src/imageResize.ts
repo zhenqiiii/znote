@@ -2,6 +2,7 @@ import type { NodeViewRendererProps } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection } from '@tiptap/pm/state'
 import type { NodeView } from '@tiptap/pm/view'
+import { moveImage } from './imageDrag'
 
 const minWidth = 48
 
@@ -39,18 +40,13 @@ export function resizableImage(
     if (focus) view.focus()
   }
 
-  function start(event: PointerEvent) {
-    if (event.button !== 0 || !event.isPrimary || !image.naturalWidth || cancel) return
-    event.preventDefault()
-    const handle = event.currentTarget as HTMLElement
+  function resizeImage(event: PointerEvent, handle: HTMLElement) {
     const rect = image.getBoundingClientRect()
     const scale = Number(document.documentElement.style.zoom) || 1
     const initial = Math.round(rect.width / scale)
     const maximum = Math.max(initial, limit())
     const minimum = Math.min(minWidth, initial)
     const slope = handle.dataset.resizeHandle === 'right' ? 0 : rect.height / rect.width
-    const controller = new AbortController()
-    const options = { capture: true, signal: controller.signal }
     let next = initial
 
     function resize(e: PointerEvent) {
@@ -65,15 +61,38 @@ export function resizableImage(
       dom.dataset.size = next + ' × ' + Math.round((next * image.naturalHeight) / image.naturalWidth)
     }
 
-    function finish() {
-      controller.abort()
-      cancel = undefined
+    const finish = (e?: PointerEvent) => {
+      if (e) resize(e)
       delete dom.dataset.size
       display(width)
+      if (e && next !== initial) commit(next)
+    }
+    return { move: resize, finish }
+  }
+
+  function start(event: PointerEvent) {
+    if (event.button !== 0 || !event.isPrimary || !image.naturalWidth || cancel) return
+    const pos = getPos()
+    if (pos === undefined || !view.editable || view.composing) return
+    const source = NodeSelection.create(view.state.doc, pos)
+    const handle = event.currentTarget as HTMLElement
+    const gesture = handle === image ? moveImage(event, image, view, source) : resizeImage(event, handle)
+    if (!gesture) return
+    event.preventDefault()
+    if (!view.state.selection.eq(source))
+      view.dispatch(view.state.tr.setSelection(source).setMeta('pointer', true))
+    view.focus()
+    const controller = new AbortController()
+    const options = { capture: true, signal: controller.signal }
+
+    const finish = (e?: PointerEvent) => {
+      controller.abort()
+      cancel = undefined
       if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId)
+      gesture.finish(e)
     }
 
-    cancel = finish
+    cancel = () => finish()
     if (event.buttons & 1) handle.setPointerCapture(event.pointerId)
     window.addEventListener(
       'pointermove',
@@ -81,7 +100,7 @@ export function resizableImage(
         if (e.pointerId !== event.pointerId) return
         // Some macOS input sources report no buttons even on the initial press.
         if (event.buttons & 1 && !(e.buttons & 1)) return finish()
-        resize(e)
+        gesture.move(e)
       },
       options,
     )
@@ -89,9 +108,7 @@ export function resizableImage(
       'pointerup',
       (e) => {
         if (e.pointerId !== event.pointerId) return
-        resize(e)
-        finish()
-        if (e.button === 0 && next !== initial) commit(next)
+        finish(e.button === 0 ? e : undefined)
       },
       options,
     )
@@ -104,7 +121,7 @@ export function resizableImage(
       },
       options,
     )
-    window.addEventListener('blur', finish, options)
+    window.addEventListener('blur', cancel, options)
     window.addEventListener(
       'pointercancel',
       (e) => {
@@ -112,7 +129,7 @@ export function resizableImage(
       },
       options,
     )
-    handle.addEventListener('lostpointercapture', finish, options)
+    handle.addEventListener('lostpointercapture', cancel, options)
   }
 
   function handle(direction: string) {
@@ -128,6 +145,7 @@ export function resizableImage(
     return grip
   }
 
+  image.addEventListener('pointerdown', start)
   display(width)
   const slider = handle('right')
   handle('bottom-right')

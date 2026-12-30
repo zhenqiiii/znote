@@ -49,9 +49,10 @@ static void TestMigration(string root)
     File.WriteAllText(disabled, "");
     var data = new AppData(dir);
     var prefs = data.Prepare();
-    Check(prefs.WorkspaceNames == null && prefs.Theme == null, "Old profiles must not require aliases or a theme.");
-    data.Update(s => s.Apply(new(Theme: "dark")));
-    data.Update(s => s.Apply(new(Theme: "unknown")));
+    Check(prefs.WorkspaceNames == null && prefs.Theme == null && prefs.Accent == null,
+        "Old profiles must not require aliases or appearance preferences.");
+    data.Update(s => s.Apply(new(Theme: "dark", Accent: "blue")));
+    data.Update(s => s.Apply(new(Theme: "unknown", Accent: "invalid")));
     data.Update(s => s.Apply(new(WorkspaceNames: new() { [a] = "实验记录", [b] = "论文精读" })));
     Check(prefs.AutomaticUpdates == false && prefs.LastFolder == b && File.ReadAllText(registry) == original, "v0.2.0 preferences.");
     data.Remember(data.Sample, true, true);
@@ -86,7 +87,8 @@ static void TestMigration(string root)
     foreach (var theme in new[] { "light", "system" })
     {
         reopened.Update(s => s.Apply(new(Theme: theme)));
-        Check(reopened.Preferences.Theme == theme && reopened.Preferences.Zoom == 90, "Theme not saved.");
+        Check(reopened.Preferences.Theme == theme && reopened.Preferences.Accent == "blue" &&
+            reopened.Preferences.Zoom == 90, "Appearance not saved.");
     }
     reopened.Update(s => s.Apply(new(WorkspaceNames: new())));
     Check(reopened.Preferences.WorkspaceNames?.Count == 0 && reopened.Preferences.LastFolder == a, "Reset lost path.");

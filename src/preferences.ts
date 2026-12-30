@@ -4,9 +4,23 @@ import type { Folder } from './files'
 import type { AttachmentLocation } from './attachments'
 
 export type Theme = 'system' | 'light' | 'dark'
+export const accents = {
+  teal: '松石绿',
+  blue: '湖蓝',
+  purple: '紫罗兰',
+  rose: '玫瑰红',
+  orange: '琥珀橙',
+  green: '橄榄绿',
+  slate: '石板灰',
+}
+export type Accent = keyof typeof accents
+export function isAccent(value: unknown): value is Accent {
+  return typeof value === 'string' && Object.hasOwn(accents, value)
+}
 
 type Preferences = {
   theme?: Theme
+  accent?: Accent
   hidden?: boolean
   width?: number
   zoom?: number
@@ -40,6 +54,7 @@ function readLocal(key: string): unknown {
 
 function localPreferences(): Preferences {
   const theme = readLocal('theme')
+  const accent = readLocal('accent')
   const hidden = readLocal('hidden')
   const width = readLocal('width')
   const zoom = readLocal('zoom')
@@ -47,6 +62,7 @@ function localPreferences(): Preferences {
   const names = readLocal('workspaceNames')
   const prefs: Preferences = {}
   if (theme === 'light' || theme === 'dark' || theme === 'system') prefs.theme = theme
+  if (isAccent(accent)) prefs.accent = accent
   if (typeof hidden === 'boolean') prefs.hidden = hidden
   if (typeof width === 'number' && width >= 205 && width <= 410) prefs.width = width
   if (typeof zoom === 'number' && Number.isInteger(zoom) && zoom >= 70 && zoom <= 180) prefs.zoom = zoom

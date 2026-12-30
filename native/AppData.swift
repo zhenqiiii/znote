@@ -13,6 +13,7 @@ struct Settings: Codable {
     var checkedUpdates: Int64?
     var workspaceNames: [String: String]?
     var theme: String?
+    var accent: String?
 
     // The editor can change view preferences, but not the selected root or update policy.
     mutating func apply(_ other: Settings) {
@@ -22,6 +23,9 @@ struct Settings: Codable {
         if let value = other.checkedUpdates, value >= 0 { checkedUpdates = value }
         if let value = other.workspaceNames { workspaceNames = value }
         if let value = other.theme, ["system", "light", "dark"].contains(value) { theme = value }
+        if let value = other.accent, ["teal", "blue", "purple", "rose", "orange", "green", "slate"].contains(value) {
+            accent = value
+        }
     }
 }
 

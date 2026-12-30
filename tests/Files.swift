@@ -43,9 +43,9 @@ import Foundation
         assert(original.lastFolder == a && original.automaticUpdates == false && original.windowFrame == "test frame")
         let originalPaths = try old.paths
         assert(originalPaths == [a,b])
-        assert(original.workspaceNames == nil && original.theme == nil)
-        try old.update { $0.apply(Settings(theme: "dark")) }
-        try old.update { $0.apply(Settings(theme: "unknown")) }
+        assert(original.workspaceNames == nil && original.theme == nil && original.accent == nil)
+        try old.update { $0.apply(Settings(theme: "dark", accent: "blue")) }
+        try old.update { $0.apply(Settings(theme: "unknown", accent: "invalid")) }
         try old.update { $0.apply(Settings(workspaceNames: [a: "论文精读", b: "实验记录"])) }
         _ = try old.remember(old.sample.path, sample: true, restoring: true)
         let offline = try old.settings.lastFolder
@@ -75,7 +75,7 @@ import Foundation
         for theme in ["light", "system"] {
             try fresh.update { $0.apply(Settings(theme: theme)) }
             let updated = try fresh.settings
-            assert(updated.theme == theme && updated.zoom == 90)
+            assert(updated.theme == theme && updated.accent == "blue" && updated.zoom == 90)
         }
         try fresh.update { $0.apply(Settings(workspaceNames: [:])) }
         let cleared = try fresh.settings

@@ -1,3 +1,32 @@
+[data-accent='teal'] {
+  --accent-day: #157968;
+  --accent-night: #70d5bb;
+}
+[data-accent='blue'] {
+  --accent-day: #2866c3;
+  --accent-night: #89baff;
+}
+[data-accent='purple'] {
+  --accent-day: #7850bd;
+  --accent-night: #c5a5ff;
+}
+[data-accent='rose'] {
+  --accent-day: #ba4268;
+  --accent-night: #ff9ab5;
+}
+[data-accent='orange'] {
+  --accent-day: #ac560f;
+  --accent-night: #ffb16a;
+}
+[data-accent='green'] {
+  --accent-day: #577825;
+  --accent-night: #b3d97e;
+}
+[data-accent='slate'] {
+  --accent-day: #546780;
+  --accent-night: #b0c4e1;
+}
+
 :root {
   color-scheme: light;
   --canvas: #fff;
@@ -18,14 +47,16 @@
   --muted: #6b7571;
   --icon: #828c88;
   --folder-fill: #e3e7e6;
-  --accent: #157968;
+  --accent: var(--accent-day, #157968);
+  --focus-line: color-mix(in srgb, var(--accent) 64%, var(--canvas));
+  --focus-ring: color-mix(in srgb, var(--accent) 11%, transparent);
   --active: #106d5d;
   --selected: #dcefe8;
   --selection: #c7e8dd;
   --drop: #edf5f1;
   --highlight: #fff0af;
   --switch-off: #969e9b;
-  --switch-on: #157968;
+  --switch-on: var(--accent);
   --error: #b23f35;
   --error-bg: #fcedeb;
   --warning: #884c20;
@@ -65,7 +96,7 @@
   --muted: #9ba6ac;
   --icon: #959fa6;
   --folder-fill: #353b41;
-  --accent: #70d5bb;
+  --accent: var(--accent-night, #70d5bb);
   --active: #91e4ce;
   --selected: #203f39;
   --selection: #30594f;
@@ -90,6 +121,25 @@
   --syntax-keyword: #ccabf7;
   --syntax-string: #f4aa91;
   --syntax-name: #92bcff;
+}
+
+/* Preserve the original teal palette for existing profiles. */
+:root[data-accent]:not([data-accent='teal']) {
+  --active: color-mix(in srgb, var(--accent) 85%, var(--ink));
+  --selected: color-mix(in srgb, var(--accent) 14%, var(--canvas));
+  --selection: color-mix(in srgb, var(--accent) 27%, var(--canvas));
+  --drop: color-mix(in srgb, var(--accent) 8%, var(--canvas));
+  --switch-on: var(--accent-day);
+}
+
+/* Keep the sidebar tint lighter than the current row, even when hovering. */
+.sidebar {
+  --side: color-mix(in srgb, var(--accent) 4%, var(--canvas));
+  --hover: color-mix(in srgb, var(--accent) 8%, var(--canvas));
+  --pressed: color-mix(in srgb, var(--accent) 11%, var(--canvas));
+}
+:root[data-theme='dark'] .sidebar {
+  --side: color-mix(in srgb, var(--accent) 4%, #111214);
 }
 
 /* Use the host's window colors until preferences have loaded. */

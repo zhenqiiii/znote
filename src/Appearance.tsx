@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
-import { Monitor, Moon, Palette, Sun } from 'lucide-react'
-import { preference, setPreferences, type Theme } from './preferences'
+import { Check, Monitor, Moon, Palette, Sun } from 'lucide-react'
+import { accents, isAccent, preference, setPreferences, type Accent, type Theme } from './preferences'
 import { macHost, native } from './platform'
 import { Tool } from './ui'
 
@@ -23,12 +23,27 @@ function subscribeToSystem(notify: () => void) {
 
 export function useAppearance() {
   const [mode, setMode] = useState(currentTheme)
+  const [accent, setAccent] = useState(() => {
+    const value = preference('accent', 'teal')
+    return isAccent(value) ? value : 'teal'
+  })
   const systemDark = useSyncExternalStore(subscribeToSystem, () => dark.matches)
   const isDark = mode === 'system' ? systemDark : mode === 'dark'
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light'
     if (native && !macHost) void native.postMessage({ action: 'darkTitleBar', enabled: isDark })
   }, [isDark])
+  useLayoutEffect(() => {
+    document.documentElement.dataset.accent = accent
+  }, [accent])
+  useLayoutEffect(() => {
+    const update = (event: Event) => {
+      const value = (event as CustomEvent).detail?.accent
+      if (isAccent(value)) setAccent(value)
+    }
+    window.addEventListener('znote:accent', update)
+    return () => window.removeEventListener('znote:accent', update)
+  }, [])
 
   const choose = (theme: Theme) => {
     setMode(theme)
@@ -65,6 +80,27 @@ export function useAppearance() {
               />
               <Icon size={15} />
               {label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="appearance-row">
+        <span id="accent-label">主题色</span>
+        <div className="accent-picker" role="radiogroup" aria-labelledby="accent-label">
+          {(Object.keys(accents) as Accent[]).map((value) => (
+            <label key={value} data-accent={value} title={accents[value]}>
+              <input
+                type="radio"
+                name="accent"
+                value={value}
+                aria-label={accents[value]}
+                checked={accent === value}
+                onChange={() => {
+                  setAccent(value)
+                  setPreferences({ accent: value })
+                }}
+              />
+              <span>{accent === value && <Check size={15} strokeWidth={3} />}</span>
             </label>
           ))}
         </div>

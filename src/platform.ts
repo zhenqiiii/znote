@@ -11,7 +11,7 @@ function windowsBridge(view: WindowsView): Bridge {
   let sequence = 0
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>()
   view.addEventListener('message', async ({ data }) => {
-    if (data.command === 'spaces' || data.command === 'fileDrag') {
+    if (data.command === 'spaces' || data.command === 'fileDrag' || data.command === 'accent') {
       window.dispatchEvent(new CustomEvent('znote:' + data.command, { detail: data.detail }))
       return
     }

@@ -448,6 +448,8 @@ internal sealed class MainWindow : Form
                 await Task.Run(() => config.Update(s => s.Apply(message.Prefs)));
                 ApplyZoom(message.Prefs);
                 if (message.Prefs.WorkspaceNames != null) RefreshSpaces();
+                if (message.Prefs.Accent is { } accent)
+                    foreach (var other in Windows.Where(w => w != this)) other.Send("accent", new { accent });
                 return true;
             }
             if (message.Action is "newWindow" or "workspace" or "pick" or "sample")

@@ -389,6 +389,11 @@ import WebKit
                 let patch: Settings = try decode("prefs")
                 try data.update { $0.apply(patch) }
                 if patch.workspaceNames != nil { owner.refreshSpaces(except: self) }
+                if let accent = patch.accent {
+                    for target in owner.windows where target !== self {
+                        target.send("accent", ["accent": accent])
+                    }
+                }
                 applyZoom(patch.zoom)
                 if let theme = patch.theme { applyTheme(theme) }
                 reply(true, nil)

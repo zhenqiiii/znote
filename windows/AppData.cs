@@ -9,7 +9,8 @@ namespace Znote;
 
 internal sealed record Settings(int? StorageVersion = null, string? LastFolder = null, bool? AutomaticUpdates = null,
     string? WindowFrame = null, bool? Hidden = null, double? Width = null, int? Zoom = null, long? CheckedUpdates = null,
-    Dictionary<string, string>? WorkspaceNames = null, string? Theme = null, Dictionary<string, string[]>? OpenFiles = null)
+    Dictionary<string, string>? WorkspaceNames = null, string? Theme = null, Dictionary<string, string[]>? OpenFiles = null,
+    string? Accent = null)
 {
     // Editor messages cannot change the root, update policy or migration state.
     public Settings Apply(Settings patch) => this with
@@ -19,7 +20,8 @@ internal sealed record Settings(int? StorageVersion = null, string? LastFolder =
         Zoom = patch.Zoom is >= 70 and <= 180 ? patch.Zoom : Zoom,
         CheckedUpdates = patch.CheckedUpdates is >= 0 ? patch.CheckedUpdates : CheckedUpdates,
         WorkspaceNames = patch.WorkspaceNames ?? WorkspaceNames,
-        Theme = patch.Theme is "light" or "dark" or "system" ? patch.Theme : Theme
+        Theme = patch.Theme is "light" or "dark" or "system" ? patch.Theme : Theme,
+        Accent = patch.Accent is "teal" or "blue" or "purple" or "rose" or "orange" or "green" or "slate" ? patch.Accent : Accent
     };
 }
 
