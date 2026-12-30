@@ -651,6 +651,17 @@ import WebKit
                                 } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
                             }
                         }
+                    } else if action == "rename", let name = req["name"] as? String,
+                              let version = req["version"] as? String {
+                        disk.async {
+                            do {
+                                let next = try allowed.rename(path, to: name, version: version)
+                                DispatchQueue.main.async {
+                                    self.notes.didRename(path, to: next)
+                                    reply(true, nil)
+                                }
+                            } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+                        }
                     } else if action == "reveal" {
                         NSWorkspace.shared.activateFileViewerSelecting([try notes.resolve(path)])
                         reply(true, nil)

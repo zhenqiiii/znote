@@ -110,7 +110,7 @@ const PaneContents = memo(function PaneContents({
               }}
             >
               <button role="tab" aria-selected={tab === selected} onClick={() => open(tab.path)}>
-                {tab.dirty && <i />}
+                {tab.unsaved && <i />}
                 <span>{base(tab.path)}</span>
               </button>
               <Tool icon={X} size={13} label={'关闭 ' + base(tab.path)} onClick={() => close(tab)} />

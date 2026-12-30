@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import type { EditorState } from '@codemirror/state'
 import type { ReadingPosition } from './preferences'
-import { type FileData, type Folder, errorText, isNote } from './files'
+import { type FileData, type Folder, errorText, isNote, noteTitle } from './files'
 
 export type Mode = 'rich' | 'source' | 'preview'
 
@@ -28,7 +28,33 @@ export class LocalDoc {
   missing = false
   private inComposition = false
   focus = false
-  startWithTitle = false
+  focusTitle = false
+  titleComposing = false
+  private editingTitle = false
+  private titleDraft?: string
+
+  // The title is a pending file rename. It never enters the Markdown save or undo history.
+  get title() {
+    return this.titleDraft ?? noteTitle(this.path)
+  }
+  get titleDirty() {
+    return this.titleDraft !== undefined
+  }
+  get titleReady() {
+    return this.titleDirty && !this.editingTitle && !this.titleComposing
+  }
+  setTitleFocus(active: boolean) {
+    this.editingTitle = active
+    if (!active) this.titleComposing = false
+    if (this.titleDirty) this.change()
+  }
+  editTitle(value?: string) {
+    this.titleDraft = value === noteTitle(this.path) ? undefined : value
+    this.change()
+  }
+  get unsaved() {
+    return this.dirty || this.titleDirty
+  }
 
   dispose() {
     clearTimeout(this.timer)

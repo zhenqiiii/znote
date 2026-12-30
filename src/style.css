@@ -740,6 +740,8 @@ main[hidden] {
 .area {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   -webkit-user-select: text;
   user-select: text;
@@ -747,6 +749,39 @@ main[hidden] {
 }
 .area.rich {
   cursor: text;
+}
+.area,
+.paper {
+  --gutter: clamp(32px, 7cqw, 96px);
+  --paper-inset: max(var(--gutter), (100% - 790px) / 2);
+  --paper-top: clamp(25px, 4.2cqw, 54px);
+}
+.note-title {
+  flex: none;
+  min-width: 0;
+  margin: var(--paper-top) var(--paper-inset) 0;
+  padding-bottom: 12px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--edge);
+  color: var(--ink);
+  caret-color: var(--accent);
+  font-size: clamp(26px, 4.6cqw, 36px);
+  line-height: 1.35;
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+.note-title:focus {
+  border-color: var(--accent);
+  text-overflow: clip;
+}
+.source .note-title {
+  margin: 14px 24px 0;
+  font-size: 22px;
+}
+.note-title + .paper {
+  flex: 1 0 auto;
+  min-height: 0;
+  padding-top: 18px;
 }
 .paper {
   color: var(--body);
@@ -759,9 +794,7 @@ main[hidden] {
   overflow-wrap: anywhere;
   outline: none;
   caret-color: var(--accent);
-  --gutter: clamp(32px, 7cqw, 96px);
-  --paper-inset: max(var(--gutter), (100% - 790px) / 2);
-  padding: clamp(25px, 4.2cqw, 54px) var(--paper-inset) 26vh;
+  padding: var(--paper-top) var(--paper-inset) 26vh;
   min-height: 100%;
 }
 .paper h1,
@@ -1116,7 +1149,8 @@ main[hidden] {
   border-top: 1px solid var(--accent);
 }
 .area .cm-editor {
-  height: 100%;
+  min-height: 0;
+  flex: 1;
   font-size: 14px;
   outline: none;
 }
@@ -1550,6 +1584,7 @@ dialog .item-path {
     z-index: 3;
     box-shadow: 0 0 18px #1e382709;
   }
+  .area,
   .paper {
     --gutter: 24px;
   }

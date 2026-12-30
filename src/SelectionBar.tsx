@@ -61,6 +61,7 @@ export function SelectionBar({
       | {
           box: DOMRect
           bounds: DOMRect
+          title?: DOMRect
           scrollTop: number
           scrollLeft: number
           scale: number
@@ -94,6 +95,7 @@ export function SelectionBar({
       return {
         box: selection.getRangeAt(0).getBoundingClientRect(),
         bounds: area.getBoundingClientRect(),
+        title: content.previousElementSibling?.getBoundingClientRect(),
         scrollTop: area.scrollTop,
         scrollLeft: area.scrollLeft,
         scale,
@@ -114,8 +116,12 @@ export function SelectionBar({
       const center = box.left + box.width / 2 + (scrollLeft - area.scrollLeft) * scale
       const minX = Math.max(8, Math.min(bounds.left + 8, window.innerWidth - width - 8))
       const x = clamp(center - width / 2, minX, Math.min(window.innerWidth, bounds.right) - width - 8)
-      const above = box.top + dy - height - 10
+      let above = box.top + dy - height - 10
       const below = box.bottom + dy + 10
+      // Keep both the title and the next line accessible when selecting the first line.
+      const title = anchor.title
+      if (title && title.bottom + dy > bounds.top && above < title.bottom + dy)
+        above = title.top + dy - height - 8
       const flip = above < 34 && below + height < bounds.bottom
       const y = Math.round(flip ? below : Math.max(34, above))
       el.style.transform = `translate(${Math.round(x / scale)}px, ${y / scale}px)`

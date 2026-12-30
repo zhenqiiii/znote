@@ -6,7 +6,13 @@ import { splitNote } from './markdown'
 import { macHost } from './platform'
 import type { LocalDoc, Mode } from './document'
 
-export type View = { area: HTMLElement; rich?: Editor; source?: EditorView; mode: Mode }
+export type View = {
+  area: HTMLElement
+  rich?: Editor
+  preview?: HTMLElement
+  source?: EditorView
+  mode: Mode
+}
 
 // Keep the native wheel handler confined to the note, including after a
 // sidebar resize or zoom. Scrolling itself sends no geometry updates.
@@ -46,7 +52,7 @@ function offsets(text: string) {
 export function trackPosition(doc: LocalDoc, view: View, remember: () => void, active: boolean) {
   const { area, rich, source, mode } = view
   const box = source?.scrollDOM ?? area
-  const paper = rich?.view.dom ?? area
+  const paper = rich?.view.dom ?? view.preview ?? area
   const previous = doc.position
   let timer: number | undefined
   let frame = 0

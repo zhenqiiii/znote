@@ -10,13 +10,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import { HardBreak } from '@tiptap/extension-hard-break'
 import StarterKit from '@tiptap/starter-kit'
 import { NoteLexer, noteMarkdown } from './noteLexer'
-import {
-  TaskItem,
-  TaskList,
-  bulletListInputRegex,
-  orderedListInputRegex,
-  inputRegex as taskInputRegex,
-} from '@tiptap/extension-list'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import Placeholder from '@tiptap/extension-placeholder'
 import { marked } from 'marked'
@@ -263,7 +257,7 @@ const chineseQuote = Extension.create({
         handler(props) {
           const { state, range, match } = props
           const start = state.doc.resolve(range.from)
-          // Only convert a standalone marker. A new note can still be in its initial heading.
+          // Only a standalone marker on an empty line starts a quote.
           if (start.parentOffset || start.end() !== range.to) return null
           if (start.parent.type === state.schema.nodes.heading) props.commands.setParagraph()
           else if (start.parent.type !== state.schema.nodes.paragraph) return null
@@ -395,38 +389,16 @@ function backspaceInBlock(editor: Editor) {
   return exit(state, (tr) => view.dispatch(closeHistory(tr)))
 }
 
-// A new note can also start with body text, a list or a quote.
-const blockMarkers = [bulletListInputRegex, orderedListInputRegex, taskInputRegex, /^\s*>\s$/]
-const editingShortcuts = Extension.create<{ startWithTitle: boolean }>({
+const editingShortcuts = Extension.create({
   name: 'editingShortcuts',
   priority: 110,
   addKeyboardShortcuts() {
     const { editor } = this
-    const inInitialTitle = () => {
-      const { doc, selection } = editor.state
-      return (
-        this.options.startWithTitle &&
-        selection.empty &&
-        doc.childCount === 1 &&
-        doc.firstChild === selection.$head.parent &&
-        selection.$head.parentOffset === selection.$head.parent.content.size &&
-        editor.isActive('heading', { level: 1 })
-      )
-    }
     return {
       Backspace: () => backspaceInBlock(editor),
-      Enter: () => {
-        if (inInitialTitle() && editor.isEmpty) return editor.commands.setParagraph()
-        return breakTextBlock(editor, false)
-      },
+      Enter: () => breakTextBlock(editor, false),
       'Shift-Enter': () => breakTextBlock(editor, true),
       'Mod-l': () => !editor.isActive('codeBlock') && editor.commands.toggleTaskList(),
-      Space: () => {
-        if (inInitialTitle() && blockMarkers.some((re) => re.test(editor.state.doc.textContent + ' ')))
-          editor.commands.setParagraph()
-        // Let the editor's input rule consume the space and apply the requested format.
-        return false
-      },
     }
   },
 })
@@ -480,7 +452,6 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
   const original = doc.text
   const { header, body } = splitNote(original)
   const trailing = body.endsWith('\n') ? '\n' : ''
-  const startWithTitle = doc.startWithTitle && !original
   const editor = new Editor({
     element,
     extensions: [
@@ -490,7 +461,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
         trailingNode: false,
       }),
       noteBreak,
-      editingShortcuts.configure({ startWithTitle }),
+      editingShortcuts,
       chineseQuote,
       formulaNode(true),
       formulaNode(false),
@@ -509,8 +480,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       }),
       noteMarkdown(),
     ],
-    // Seed the editor only. An untouched note stays empty on disk.
-    content: startWithTitle ? '# ' : body,
+    content: body,
     contentType: 'markdown',
     editorProps: {
       attributes: { class: 'paper', spellcheck: 'false', 'aria-label': '笔记正文' },

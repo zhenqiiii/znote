@@ -6,7 +6,7 @@ import type { Editor } from '@tiptap/core'
 import { count, richCount, sourceCount } from './count'
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
-import { base, errorText, ext, external, isNote, relativePath } from './files'
+import { base, errorText, ext, external, isNote, relativePath, untitled } from './files'
 import { storeImage, type AttachmentLocation } from './attachments'
 import { renderPreview, requiresPreview, richEditor } from './markdown'
 import { sourceEditor } from './source'
@@ -118,6 +118,54 @@ const Outline = memo(function Outline({
   )
 })
 
+function NoteTitle({
+  doc,
+  ref,
+  enter,
+}: {
+  doc: LocalDoc
+  ref: RefObject<HTMLInputElement | null>
+  enter: () => void
+}) {
+  useLayoutEffect(() => () => doc.setTitleFocus(false), [doc])
+  return (
+    <input
+      className="note-title"
+      aria-label="笔记标题"
+      ref={ref}
+      placeholder={untitled}
+      readOnly={!doc.folder.rename}
+      spellCheck={false}
+      autoComplete="off"
+      value={doc.title}
+      onChange={(event) => doc.editTitle(event.currentTarget.value)}
+      onFocus={() => doc.setTitleFocus(true)}
+      onBlur={() => doc.setTitleFocus(false)}
+      onCompositionStart={(event) => {
+        event.stopPropagation()
+        doc.titleComposing = true
+      }}
+      onCompositionEnd={(event) => {
+        event.stopPropagation()
+        doc.titleComposing = false
+        doc.editTitle(event.currentTarget.value)
+      }}
+      onKeyDown={(event) => {
+        if (doc.titleComposing || event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          doc.editTitle()
+          event.currentTarget.blur()
+        } else if (event.key === 'Enter') {
+          event.preventDefault()
+          event.currentTarget.blur()
+          enter()
+        }
+      }}
+    />
+  )
+}
+
 export function Pane({
   active,
   resumeEditing,
@@ -139,6 +187,8 @@ export function Pane({
   const { path, data } = doc
   const note = data.kind === 'text' && isNote(path)
   const area = useRef<HTMLDivElement>(null)
+  const title = useRef<HTMLInputElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [editor, setEditor] = useState<Editor>()
   const mode = doc.mode
@@ -209,13 +259,13 @@ export function Pane({
     const el = area.current
     if (!el || data.kind !== 'text') return
     el.scrollTop = 0
-    el.replaceChildren()
     const current: View = { area: el, mode }
     try {
       if (mode === 'source') {
         current.source = source.current = sourceEditor(el, doc)
       } else if (mode === 'preview') {
-        renderPreview(el, doc)
+        current.preview = preview.current!
+        renderPreview(current.preview, doc)
       } else {
         doc.upload = upload
         if (doc.rich && doc.rich.text === doc.text) {
@@ -229,7 +279,12 @@ export function Pane({
         setEditor(current.rich)
       }
       setView(current)
-      const stop = trackPosition(doc, current, () => persist.current(), active)
+      const stop = trackPosition(doc, current, () => persist.current(), active && !doc.focusTitle)
+      if (active && doc.focusTitle) {
+        doc.focusTitle = false
+        title.current?.focus()
+        title.current?.select()
+      }
       persist.current()
       return () => {
         stop()
@@ -320,12 +375,24 @@ export function Pane({
       <div className="work" data-doc={doc.id}>
         {data.kind === 'text' && (
           <div
-            className={'area ' + mode + (mode === 'preview' ? ' paper' : '')}
+            className={'area ' + mode}
             ref={area}
             onCompositionStart={() => (doc.composing = true)}
             onCompositionEnd={() => (doc.composing = false)}
             onClick={follow}
-          />
+          >
+            {note && (
+              <NoteTitle
+                doc={doc}
+                ref={title}
+                enter={() => {
+                  ed.current?.view.focus()
+                  source.current?.focus()
+                }}
+              />
+            )}
+            {mode === 'preview' && <div className="paper" ref={preview} />}
+          </div>
         )}
         {data.kind === 'image' && (
           <div className="photo">

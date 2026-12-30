@@ -12,7 +12,6 @@ export class Session {
   get active() {
     return this.layout.current.selected
   }
-  unnamed = new Set<string>()
   positions = new Map<string, ReadingPosition>()
   history: string[] = []
   index = -1
@@ -23,14 +22,12 @@ export class Session {
     private saved: (path: string) => void,
   ) {
     const state = workspaceState(root)
-    this.unnamed = new Set(state.unnamed)
     this.positions = new Map(Object.entries(state.positions ?? {}))
   }
   private make(path: string, data: FileData) {
     const doc = new LocalDoc(this.root, path, data, this.change, this.saved)
     const position = this.positions.get(path)
     if (doc.mode === 'rich') {
-      doc.startWithTitle = !doc.text && this.unnamed.has(path)
       try {
         doc.limited = requiresPreview(doc.text)
         if (doc.limited) doc.mode = 'preview'
@@ -87,7 +84,6 @@ export class Session {
       layout: this.layout.serialize(),
       last: this.active?.path ?? '',
       positions: Object.fromEntries(this.positions),
-      unnamed: [...this.unnamed],
     }
     const value = JSON.stringify(state)
     if (this.previous !== value) {
@@ -134,10 +130,14 @@ export class Session {
   dispose() {
     for (const tab of this.tabs) this.remove(tab)
   }
-  async open(path: string, index?: number, discard = false) {
+  async open(
+    path: string,
+    { index, discard, focusTitle }: { index?: number; discard?: boolean; focusTitle?: boolean } = {},
+  ) {
     let tab = this.get(path)
     if (!tab) {
       tab = this.make(path, await this.root.read(path))
+      tab.focusTitle = !!focusTitle
       this.layout.current.tabs = [...this.layout.current.tabs, tab]
     } else if (discard || tab !== this.active) {
       tab = await this.reload(tab, discard)
@@ -146,7 +146,7 @@ export class Session {
     return tab
   }
   async reload(tab: LocalDoc, discard = false) {
-    if (tab.composing || tab.saving) return tab
+    if (tab.composing || tab.saving || (!discard && tab.titleDirty)) return tab
     const version = tab.savedVersion
     const path = tab.path
     let data
@@ -161,7 +161,14 @@ export class Session {
       return tab
     }
     if (!this.tabs.includes(tab)) return this.get(path) ?? tab
-    if (tab.path !== path || tab.saving || tab.composing || version !== tab.savedVersion) return tab
+    if (
+      tab.path !== path ||
+      tab.saving ||
+      tab.composing ||
+      (!discard && tab.titleDirty) ||
+      version !== tab.savedVersion
+    )
+      return tab
     if (
       !discard &&
       ((data.kind === 'text' && data.version === version) ||
@@ -192,7 +199,6 @@ export class Session {
   async remap(rewrite: (path: string) => string, modified: string[] = []) {
     this.capture()
     this.positions = new Map([...this.positions].map(([p, v]) => [rewrite(p), v] as const).filter(([p]) => p))
-    this.unnamed = new Set([...this.unnamed].map(rewrite).filter(Boolean))
     this.index = this.history.slice(0, this.index + 1).filter(rewrite).length - 1
     this.history = this.history.map(rewrite).filter(Boolean)
     const removed = this.tabs.filter((d) => !rewrite(d.path))

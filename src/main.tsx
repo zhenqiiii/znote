@@ -31,7 +31,7 @@ import {
   base,
   external,
   localPath,
-  initialTitle,
+  validateName,
   notePath,
   duplicatePath,
   errorText,
@@ -80,6 +80,12 @@ import { CloneDialog } from './CloneDialog'
 
 type Action = { type: 'file' | 'folder' | 'rename' | 'copy' | 'discard'; dir: string; path?: string }
 type ImageChoice = 'include' | 'noteOnly' | 'cancel'
+
+class ConcurrentEdit extends Error {
+  constructor() {
+    super('笔记有新的修改，本次操作已取消。')
+  }
+}
 
 function App() {
   const appearance = useAppearance()
@@ -187,9 +193,9 @@ function App() {
       const requested = session.get(p)
       if (!force && !(await prepare())) return
       if (requested) p = requested.path
-      if (force && doc?.dirty && !doc.error) return
+      if (force && doc?.unsaved && !doc.error) return
       const target = session.layout.current
-      const tab = await session.open(p, index, force)
+      const tab = await session.open(p, { index, discard: force })
       if (side && doc)
         session.rearrange(() => {
           if (tab !== doc && target.tabs.includes(doc)) target.selected = doc
@@ -223,7 +229,7 @@ function App() {
     const area = document.querySelector<HTMLElement>('.desk')
     if (area) area.inert = true
     try {
-      if (!(await prepare(true))) {
+      if (!(await prepare('all'))) {
         if (clone) throw Error('请先保存当前空间的修改，再克隆仓库。')
         return
       }
@@ -310,8 +316,7 @@ function App() {
       if (!(await prepare())) return
       const name = await notePath(folder, target)
       await folder.create(name, { text: '' })
-      session.unnamed.add(name)
-      await session.open(name)
+      await session.open(name, { focusTitle: true })
       selectDir('')
       setFind(undefined)
       refreshTree()
@@ -343,10 +348,11 @@ function App() {
     return choice
   }
 
-  // One plan is shared by drag, the move dialog, explicit rename and first-line naming.
+  // One plan is shared by drag, the move dialog, manual rename and title edits.
   async function relocate(source: string, dest: string, item?: Entry, dragged = false) {
     if (!folder?.rename || !session) return false
     const tab = session.get(source)
+    const title = tab?.title
     const version = tab?.savedVersion
     let moveVersion = version
     let images: Awaited<ReturnType<typeof planImageMoves>> | undefined
@@ -359,9 +365,8 @@ function App() {
         if (choice === 'include') images = await planImageMoves(folder, dest, attachments, copy.note)
       }
     }
-    const edits = await linkPlan(folder, source, dest, images?.lookup)
-    if (tab?.dirty || tab?.composing || tab?.savedVersion !== version)
-      throw new Error('笔记有新的修改，本次操作已取消。')
+    const edits = external(source) ? [] : await linkPlan(folder, source, dest, images?.lookup)
+    if (tab?.dirty || tab?.composing || tab?.savedVersion !== version) throw new ConcurrentEdit()
     const others = edits.filter((e) => e.path !== source).map((e) => e.path)
     if (others.length) {
       const agreed = await new Promise<boolean>((resolve) =>
@@ -371,7 +376,8 @@ function App() {
       if (!agreed) return false
     }
     if (session.tabs.some((t) => t.dirty || t.composing) || tab?.savedVersion !== version)
-      throw new Error('笔记有新的修改，本次操作已取消。')
+      throw new ConcurrentEdit()
+    if (tab?.title !== title || tab?.titleComposing) return false
     await applyMove(
       folder,
       edits,
@@ -394,7 +400,7 @@ function App() {
         }
       },
     )
-    if (!item) session.unnamed.delete(source)
+    if (!item && tab?.titleDirty && tab.title === title) tab.editTitle()
     await updatePaths(
       source,
       dest,
@@ -404,33 +410,48 @@ function App() {
     return true
   }
 
-  async function prepare(all = false, auto = true, target = doc) {
-    if (!session || !folder) return true
-    if (!(await (all ? session.flushAll() : session.flush(target)))) return false
-    if (auto && target && session.unnamed.has(target.path) && folder.rename) {
-      const title = initialTitle(target.text)
-      if (title) {
-        const old = target.path
-        try {
-          const dest = await notePath(folder, parent(old), title, old)
-          if (dest === old || !(await relocate(old, dest))) {
-            session.unnamed.delete(old)
-            session.remember()
-          }
-        } catch (error) {
-          if (target.dirty || target.composing) return false
-          session.unnamed.delete(old)
-          session.remember()
-          notify('已保留「' + base(old) + '」。' + errorText(error))
-        }
+  async function saveTitle(tab: LocalDoc) {
+    if (!folder?.rename || !tab.titleDirty) return true
+    if (tab.titleComposing || tab.error) return false
+    const old = tab.path
+    const title = tab.title
+    try {
+      const dest = await notePath(folder, parent(old), title, old)
+      if (tab.title !== title || tab.titleComposing) return false
+      if (dest === old) tab.editTitle()
+      else if (!(await relocate(old, dest))) {
+        if (tab.title === title && !tab.titleComposing) tab.editTitle()
+        return false
+      }
+      return !tab.titleDirty && !tab.composing && !tab.dirty
+    } catch (error) {
+      // The writer may already be typing in the body while links are being checked.
+      if (error instanceof ConcurrentEdit || tab.title !== title || tab.titleComposing) return false
+      tab.editTitle()
+      notify('已保留「' + base(old) + '」。' + errorText(error))
+      return false
+    }
+  }
+
+  async function prepare(target: LocalDoc | 'all' | undefined = doc) {
+    if (!session || !target) return true
+    if (target !== 'all' && !target.titleDirty) return session.flush(target)
+    // Renaming may also update links in other open notes.
+    if (!(await session.flushAll())) return false
+    const tabs = target === 'all' ? session.tabs : [target]
+    for (const tab of tabs) {
+      if (!(await saveTitle(tab))) {
+        if (target === 'all') session.visit(tab)
+        return false
       }
     }
     return true
   }
+
   async function closeTab(tab: LocalDoc) {
     if (!session || !begin()) return
     try {
-      const ok = await prepare(false, true, tab)
+      const ok = await prepare(tab)
       if (!ok) {
         session.visit(tab)
         return
@@ -506,7 +527,7 @@ function App() {
         notify('已复制路径')
         return
       }
-      if (!(await prepare(true, false))) {
+      if (!(await session.flushAll())) {
         setPrompt(undefined)
         notify('当前笔记保存失败，操作已取消。')
         return
@@ -542,23 +563,20 @@ function App() {
     const target = location ?? modal.dir
     try {
       let name = value.trim()
-      if (!name || /[\\/:*?"<>|\0]/.test(name) || /[. ]$/.test(name))
-        throw new Error('请输入有效名称，不能包含斜杠、冒号或特殊符号。')
+      validateName(name)
       if ((type === 'rename' || type === 'copy') && isNote(old || path)) {
         if (!/\.md$/i.test(name) && !(type === 'rename' && isNote(name))) name += '.md'
         if (name.toLowerCase() === '.md') throw new Error('请填写笔记名称。')
       }
       await doc?.uploads
-      if (type !== 'copy' && !(await prepare(true, false))) {
+      if (type !== 'copy' && !(await session.flushAll())) {
         dialog(undefined)
         return
       }
       const dest = join(target, name)
       if (type === 'rename' && old && folder.rename) {
-        if (dest === old) {
-          session.unnamed.delete(old)
-          session.remember()
-        } else if (!(await relocate(old, dest))) return
+        if (dest === old) session.get(old)?.editTitle()
+        else if (!(await relocate(old, dest))) return
       } else if (type === 'folder') {
         await folder.create(dest, { dir: true })
         selectDir(dest)
@@ -585,7 +603,7 @@ function App() {
   const save = async (automatic = false, target = doc) => {
     if (!target || target.data.kind !== 'text' || !begin()) return
     try {
-      if ((await prepare(false, true, target)) && !automatic) notify('已保存到本地')
+      if ((await prepare(target)) && !automatic) notify('已保存到本地')
     } catch (e) {
       notify(errorText(e))
     } finally {
@@ -593,18 +611,18 @@ function App() {
     }
   }
 
-  // A writer may move to another pane before the new note finishes saving.
-  const pendingTitle =
-    session?.unnamed.size && folder?.rename && !session.tabs.some((t) => t.dirty || t.composing)
-      ? session.tabs.find((t) => session.unnamed.has(t.path) && !t.error && initialTitle(t.text))
-      : undefined
+  // Let the click that left the title finish first. Save, switch and close also
+  // commit the draft directly, even when focus has not left the input yet.
+  const pendingTitle = session?.tabs.some((t) => t.dirty || t.composing)
+    ? undefined
+    : session?.tabs.find((t) => t.titleReady && !t.error)
   useEffect(() => {
     if (!pendingTitle || busy || modal || prompt || images.editing) return
     const timer = setTimeout(() => {
-      if (!pendingTitle.dirty && !pendingTitle.composing) void save(true, pendingTitle)
-    }, 500)
+      if (pendingTitle.titleReady) void save(true, pendingTitle)
+    }, 120)
     return () => clearTimeout(timer)
-  }, [pendingTitle, pendingTitle?.revision, busy, modal, prompt, images.editing])
+  }, [pendingTitle, busy, modal, prompt, images.editing])
 
   async function output(action: 'pdf' | 'print') {
     if (!doc || !begin()) return
@@ -705,7 +723,7 @@ function App() {
       const area = document.querySelector<HTMLElement>('.desk')
       if (area) area.inert = true
       try {
-        if (!(await prepare(true, false))) {
+        if (!(await prepare('all'))) {
           back()
           return false
         }
@@ -720,10 +738,10 @@ function App() {
     }
     const unload = (e: BeforeUnloadEvent) => {
       session?.remember()
-      if (images.editing || session?.tabs.some((t) => t.dirty)) {
+      if (images.editing || session?.tabs.some((t) => t.unsaved)) {
         e.preventDefault()
         e.returnValue = true
-        void session?.flushAll()
+        if (begin()) void prepare('all').finally(end)
       }
     }
     window.znoteCommand = command
@@ -892,9 +910,9 @@ function App() {
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => void save()}
                 >
-                  {doc.error ? <CircleAlert /> : doc.dirty ? <Save /> : <CheckCircle2 />}
+                  {doc.error ? <CircleAlert /> : doc.unsaved ? <Save /> : <CheckCircle2 />}
                   <span>
-                    {doc.error ? '保存失败' : doc.saving ? '保存中' : doc.dirty ? '未保存' : '已保存'}
+                    {doc.error ? '保存失败' : doc.saving ? '保存中' : doc.unsaved ? '未保存' : '已保存'}
                   </span>
                 </button>
               )}

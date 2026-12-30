@@ -30,6 +30,22 @@ struct OpenNotes {
         return try Folder(url.deletingLastPathComponent()).resolve(url.lastPathComponent)
     }
 
+    // A title edit can only change the name of the opened file within its own directory.
+    func rename(_ path: String, to name: String, version: String) throws -> String {
+        let url = try resolve(path)
+        guard Self.isNote(url), !name.contains("/"), !name.contains("\\"),
+              (name as NSString).pathExtension == url.pathExtension else {
+            throw NoteError("请保留笔记所在的目录和扩展名。")
+        }
+        let folder = try Folder(url.deletingLastPathComponent())
+        _ = try folder.perform(["action": "rename", "path": url.lastPathComponent, "name": name, "version": version])
+        return URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent(name).path
+    }
+
+    mutating func didRename(_ path: String, to next: String) {
+        if paths.remove(path) != nil { paths.insert(next) }
+    }
+
     func perform(_ request: Payload) throws -> Any {
         let url = try resolve(request["path"] as? String ?? "")
         let folder = try Folder(url.deletingLastPathComponent())

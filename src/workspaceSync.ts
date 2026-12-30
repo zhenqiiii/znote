@@ -193,7 +193,9 @@ export class WorkspaceSync {
   private blocked() {
     return (
       this.guard.current ||
-      this.session.tabs.some((d) => !external(d.path) && (d.composing || d.saving || d.dirty || !!d.error))
+      this.session.tabs.some(
+        (d) => !external(d.path) && (d.composing || d.titleComposing || d.unsaved || !!d.error),
+      )
     )
   }
   private tick() {
@@ -315,7 +317,7 @@ export class WorkspaceSync {
         const affected = new Set(result.changed)
         for (const doc of this.session.tabs) {
           if (!affected.has(doc.path)) continue
-          if (!doc.dirty && result.deleted?.includes(doc.path)) {
+          if (!doc.unsaved && result.deleted?.includes(doc.path)) {
             this.session.close(doc)
           } else await this.session.reload(doc)
         }

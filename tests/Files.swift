@@ -212,6 +212,25 @@ import Foundation
         }
     }
 
+    static func standaloneTitle(_ folder: Folder) throws {
+        let original = folder.root.appendingPathComponent("原名.MARKDOWN")
+        let content = Data("# 保留章节\r\n\r\n正文".utf8)
+        try content.write(to: original)
+        let version = Folder.version(content)
+        var notes = OpenNotes()
+        expectFailure("unopened file") { _ = try notes.rename(original.path, to: "新名.MARKDOWN", version: version) }
+        _ = notes.accept([original])
+        for name in ["../新名.MARKDOWN", "文档/新名.MARKDOWN", "新名.txt"] {
+            expectFailure("standalone filename") { _ = try notes.rename(original.path, to: name, version: version) }
+        }
+        expectFailure("version mismatch") { _ = try notes.rename(original.path, to: "过期.MARKDOWN", version: "old") }
+        let next = try notes.rename(original.path, to: "新名.MARKDOWN", version: version)
+        notes.didRename(original.path, to: next)
+        expectFailure("old permission") { _ = try notes.resolve(original.path) }
+        let saved = try Data(contentsOf: notes.resolve(next))
+        assert(saved == content && notes.paths == [next])
+    }
+
     static func main() throws {
         let fm = FileManager.default
         let url = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -280,6 +299,7 @@ import Foundation
         let imageResult = try Data(contentsOf: folder.resolve(photo))
         assert(imageResult == edited)
         try fileActions(folder)
+        try standaloneTitle(folder)
         print("PASS: local files, Unicode, BOM, CRLF, permissions, duplicates, conflicts, move, trash guards, links, binary, hidden")
         try workspaces(folder.root)
         try updates()

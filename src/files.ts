@@ -88,36 +88,31 @@ export const example = '旅行手记/京都散步计划.md'
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export const containsPath = (dir: string, path: string) => path === dir || path.startsWith(dir + '/')
 
-export async function notePath(folder: Folder, dir: string, title = '未命名笔记', exclude?: string) {
-  const taken = new Set(
-    (await folder.list(dir, true))
-      .filter((e) => e.path !== exclude)
-      .map((e) => base(e.path).normalize().toLowerCase()),
-  )
-  let name = title + '.md'
-  for (let n = 2; taken.has(name.normalize().toLowerCase()); n++) name = title + ' ' + n + '.md'
-  return join(dir, name)
+export const untitled = '未命名'
+export const noteTitle = (path: string) => base(path).replace(/\.[^.]+$/, '')
+
+export function validateName(name: string) {
+  if (!name || /[\\/:*?"<>|\u0000-\u001f]/.test(name) || /[. ]$/.test(name))
+    throw new Error('请输入有效名称，不能包含斜杠、冒号或特殊符号。')
+  if (/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(name))
+    throw new Error('这是 Windows 保留名称，请换一个名称。')
 }
 
-export function initialTitle(text: string) {
-  const line = text.split('\n', 1)[0].trim()
-  if (/^(?:!\[|<img|---$|```)/i.test(line)) return ''
-  let title = line
-    .replace(/^#{1,6}\s+/, '')
-    .replace(/<[^>]*>/g, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[\\/:*?"<>|\u0000-\u001f`]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  title = Array.from(title)
-    .slice(0, 56)
-    .join('')
-    .replace(/^\.+|[. ]+$/g, '')
-    .replace(/\.md$/i, '')
-    .trim()
-  if (/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(title))
-    title = '_' + title
-  return title
+// Only the filename supplies the title. Keep the original extension, including its case.
+export async function notePath(folder: Folder, dir: string, title = untitled, current?: string) {
+  const stem = title.trim() || untitled
+  validateName(stem)
+  const suffix = current ? current.slice(current.lastIndexOf('.')) : '.md'
+  let name = stem + suffix
+  // A standalone note grants access to that file only, not the rest of its directory.
+  if (current && external(current)) return current.slice(0, current.lastIndexOf('/') + 1) + name
+  const taken = new Set(
+    (await folder.list(dir, true))
+      .filter((e) => e.path !== current)
+      .map((e) => base(e.path).normalize().toLowerCase()),
+  )
+  for (let n = 2; taken.has(name.normalize().toLowerCase()); n++) name = stem + ' ' + n + suffix
+  return join(dir, name)
 }
 
 export async function duplicatePath(folder: Folder, path: string) {

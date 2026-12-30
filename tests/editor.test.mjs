@@ -66,9 +66,9 @@ async function setup(t) {
   await page.goto(origin)
   await page.locator('.paper h1').waitFor()
   const by = (name) => page.getByRole('button', { name, exact: true })
-  const raw = async (file, content) =>
+  const raw = async (file, content, preserveBOM = false) =>
     page.evaluate(
-      async ({ file, content }) => {
+      async ({ file, content, preserveBOM }) => {
         const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('我的笔记')
         let folder = root
         const parts = file.split('/')
@@ -80,13 +80,16 @@ async function setup(t) {
           await writer.write(content)
           await writer.close()
         }
-        return (await handle.getFile()).text()
+        const saved = await handle.getFile()
+        return preserveBOM
+          ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(await saved.arrayBuffer())
+          : saved.text()
       },
-      { file, content },
+      { file, content, preserveBOM },
     )
   const create = async (name) => {
     await by('新建笔记 (' + labelKey + 'N)').click()
-    await page.locator('.current-crumb b', { hasText: '未命名笔记' }).waitFor()
+    await page.locator('.current-crumb b', { hasText: '未命名' }).waitFor()
     await by('更多操作').click()
     await by('重命名').click()
     await page.locator('dialog input').fill(name)
@@ -1474,10 +1477,16 @@ async function transferImage(page, event, name = '图片.jpg') {
       data.items.add(file)
       editor.focus()
       const options = { bubbles: true, cancelable: true }
+      const rect = editor.getBoundingClientRect()
       editor.dispatchEvent(
         event === 'paste'
           ? new ClipboardEvent('paste', { ...options, clipboardData: data })
-          : new DragEvent('drop', { ...options, dataTransfer: data, clientX: 400, clientY: 130 }),
+          : new DragEvent('drop', {
+              ...options,
+              dataTransfer: data,
+              clientX: rect.left + 120,
+              clientY: rect.top + 30,
+            }),
       )
     },
     { event, name },
@@ -2696,90 +2705,220 @@ test('drag scrolls a long file tree and does not confuse a short click with a mo
 })
 
 const mod = apple ? 'Meta+' : 'Control+'
-test('new notes focus immediately, use the first line once and never overwrite names', async (t) => {
+async function newBody(page) {
+  await page.keyboard.press(mod + 'n')
+  await page.locator('.note-title:focus').waitFor()
+  await page.keyboard.press('Enter')
+  await page.locator('.ProseMirror:focus p.is-empty').waitFor()
+}
+
+test('new notes select the filename, handle collisions and follow a manual rename', async (t) => {
   const { page, by, raw, editor, save } = await setup(t)
+  const title = page.getByRole('textbox', { name: '笔记标题' })
   for (const name of ['摘录', '摘录 2']) {
     await page.keyboard.press(mod + 'n')
-    await page.locator('.current-crumb b', { hasText: '未命名笔记' }).waitFor()
-    await page.locator('.ProseMirror:focus').waitFor()
+    await page.locator('.note-title:focus').waitFor()
+    assert.equal(await title.inputValue(), '未命名')
+    assert.equal(await raw('旅行手记/未命名.md'), '')
     assert.equal(await page.locator('dialog').count(), 0)
     await page.keyboard.insertText('摘录')
     await page.keyboard.press('Enter')
     await page.keyboard.insertText('下一行')
     await page.locator('.current-crumb b', { hasText: name + '.md' }).waitFor()
-    assert.equal(await raw('旅行手记/' + name + '.md'), '# 摘录\n\n下一行')
+    assert.equal(await title.inputValue(), name)
+    assert.equal(await raw('旅行手记/' + name + '.md'), '下一行')
   }
   await by('更多操作').click()
   await by('重命名').click()
   await page.locator('dialog input').fill('手动命名')
   await by('确定').click()
+  await page.locator('.current-crumb b', { hasText: '手动命名.md' }).waitFor()
+  assert.equal(await title.inputValue(), '手动命名')
   await editor.locator('p').first().click()
   await page.keyboard.insertText('改')
   await save()
   assert.match(await raw('旅行手记/手动命名.md'), /改/)
-  assert.doesNotMatch(await raw('旅行手记/摘录.md'), /改/)
+  assert.equal(await raw('旅行手记/摘录.md'), '下一行')
 })
 
-test('the first line of a new rich note is a larger title and Enter starts ordinary text', async (t) => {
-  const { page, editor, by, raw, save } = await setup(t)
+test('editing a title repeatedly leaves Markdown, the outline and body heading styles independent', async (t) => {
+  const { page, editor, by, raw, save, source } = await setup(t)
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.keyboard.press(mod + 'n')
-  await page.locator('.current-crumb b', { hasText: '未命名笔记' }).waitFor()
-  await page.locator('.ProseMirror:focus').waitFor()
-  assert.equal(await raw('旅行手记/未命名笔记.md'), '')
+  const title = page.locator('.note-title')
+  await page.locator('.note-title:focus').waitFor()
   await page.keyboard.insertText('lec3')
   await page.keyboard.press('Enter')
+  await page.keyboard.type('# ')
+  await page.keyboard.insertText('课程')
+  await page.keyboard.press('Enter')
   await page.keyboard.insertText('正文')
-  const check = async (paper) => {
-    const title = paper.locator('h1')
+  const check = async (paper, name) => {
     const size = (el) => el.evaluate((node) => parseFloat(getComputedStyle(node).fontSize))
-    assert.equal(await title.textContent(), 'lec3')
+    assert.equal(await title.inputValue(), name)
+    assert.equal(await paper.locator('h1').textContent(), '课程')
     assert.equal(await paper.locator('p').textContent(), '正文')
     assert.ok((await size(title)) > (await size(paper.locator('p'))))
   }
-  await check(editor)
+  await check(editor, 'lec3')
+  await by('文档大纲').click()
+  assert.deepEqual(await page.locator('.outline > button').allTextContents(), ['课程'])
+  await by('收起大纲').click()
   await save()
-  await page.locator('.current-crumb b', { hasText: 'lec3.md' }).waitFor()
-  assert.equal(await raw('旅行手记/lec3.md'), '# lec3\n\n正文')
+  assert.equal(await raw('旅行手记/lec3.md'), '# 课程\n\n正文')
+  await title.fill('第 3 讲')
+  await editor.locator('p').click()
+  await page.getByRole('tab', { name: '第 3 讲.md' }).waitFor()
+  await check(editor, '第 3 讲')
   await by('阅读预览').click()
-  await check(page.locator('.preview'))
+  await check(page.locator('.preview'), '第 3 讲')
+  await by('Markdown 源码').click()
+  assert.deepEqual(await source.locator('.cm-line').allTextContents(), ['# 课程', '', '正文'])
+  await title.fill('重命名')
+  await page.keyboard.press(mod + 's')
+  await page.getByRole('tab', { name: '重命名.md' }).waitFor()
+  assert.equal(await raw('旅行手记/重命名.md'), '# 课程\n\n正文')
   await by('富文本编辑').click()
   await page.reload()
-  await check(editor)
+  await check(editor, '重命名')
   await editor.locator('h1').dblclick()
-  await by('段落样式').click()
-  await by('标题 1').click()
-  await check(editor)
   await by('段落样式').click()
   await by('正文').click()
   await save()
-  assert.equal(await raw('旅行手记/lec3.md'), 'lec3\n\n正文')
+  assert.equal(await raw('旅行手记/重命名.md'), '课程\n\n正文')
   await page.reload()
   await editor.locator('p').first().waitFor()
+  assert.equal(await title.inputValue(), '重命名')
   assert.equal(await editor.locator('h1').count(), 0)
 })
 
-test('new note title formatting respects a blank Enter, lists, quotes and explicit heading levels', async (t) => {
+test('title input and body selections, undo and formatting stay separate in a narrow window', async (t) => {
+  const { page, by, editor, raw, save } = await setup(t)
+  await page.setViewportSize({ width: 840, height: 600 })
+  await page.keyboard.press(mod + 'n')
+  const title = page.locator('.note-title')
+  await page.locator('.note-title:focus').waitFor()
+  await page.keyboard.press('Backspace')
+  assert.equal(await title.inputValue(), '')
+  assert.equal(await editor.locator('h1').count(), 0)
+  await page.keyboard.insertText('原名')
+  await page.keyboard.press('Enter')
+  for (const text of ['#', ' ', '章节']) await page.keyboard.insertText(text)
+  await editor.locator('h1').waitFor()
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('内容')
+  await save()
+  await page.reload()
+  const heading = editor.locator('h1')
+  assert.ok(Math.abs((await heading.boundingBox()).x - (await title.boundingBox()).x) < 1)
+  await heading.dblclick()
+  const bar = page.getByRole('toolbar', { name: '文本格式' })
+  await bar.waitFor()
+  await title.click()
+  await page.keyboard.press(selectAll)
+  await bar.waitFor({ state: 'hidden' })
+  await page.keyboard.insertText('新名')
+  await page.keyboard.press(mod + 's')
+  await page.getByRole('tab', { name: '新名.md' }).waitFor()
+  assert.equal(await raw('旅行手记/新名.md'), '# 章节\n\n内容')
+  await editor.locator('p').click()
+  await page.keyboard.press(selectAll)
+  await page.keyboard.press('Backspace')
+  assert.equal(await title.inputValue(), '新名')
+  assert.equal(await editor.locator('h1').count(), 0)
+  await save()
+  assert.equal(await raw('旅行手记/新名.md'), '')
+  await page.keyboard.press(mod + 'z')
+  await save()
+  assert.equal(await raw('旅行手记/新名.md'), '# 章节\n\n内容')
+  await by('更多操作').click()
+  await by('重命名').click()
+  await page.locator('dialog input').fill('手动修改.MARKDOWN')
+  await by('确定').click()
+  await page.getByRole('tab', { name: '手动修改.MARKDOWN' }).waitFor()
+  assert.equal(await title.inputValue(), '手动修改')
+  await title.fill('标题再改')
+  await title.press('Enter')
+  await page.getByRole('tab', { name: '标题再改.MARKDOWN' }).waitFor()
+  assert.equal(await raw('旅行手记/标题再改.MARKDOWN'), '# 章节\n\n内容')
+})
+
+test('existing file titles preserve all body bytes and are saved on switching tabs and window close', async (t) => {
+  const { page, editor, raw, by } = await setup(t)
+  const original = '\uFEFF---\r\ntags: [abc]\r\n---\r\n\r\n# 独立章节\r\n\r\n正文  \r\n'
+  await raw(travel, original)
+  await page.reload()
+  const title = page.locator('.note-title')
+  assert.equal(await title.inputValue(), '京都散步计划')
+  await title.fill('暂时不改')
+  await title.press('Enter')
+  await by('取消操作').click()
+  await page.locator('.busy').waitFor({ state: 'detached' })
+  assert.equal(await title.inputValue(), '京都散步计划')
+  await title.fill('修改后')
+  await page.keyboard.press(mod + 'n')
+  await by('继续并更新链接').click()
+  await page.getByRole('tab', { name: '未命名.md' }).waitFor()
+  assert.equal(await raw('旅行手记/修改后.md', undefined, true), original)
+  assert.match(await raw('使用指南.md'), /修改后.md/)
+  await page.getByRole('tab', { name: '修改后.md' }).click()
+  await editor.locator('h1').waitFor()
+  await title.fill('最后一次修改')
+  const closing = page.evaluate(() => window.znoteClose())
+  await by('继续并更新链接').click()
+  assert.equal(await closing, true)
+  assert.equal(await raw('旅行手记/最后一次修改.md', undefined, true), original)
+  assert.equal(await editor.locator('h1').textContent(), '独立章节')
+})
+
+test('cancelling a title, IME Enter and invalid names cannot change the body or lose the original file', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await newBody(page)
+  await page.keyboard.insertText('原文')
+  const title = page.locator('.note-title')
+  await title.fill('临时')
+  await title.press('Escape')
+  assert.equal(await title.inputValue(), '未命名')
+  await title.fill('文件')
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: 'han', selectionStart: 3, selectionEnd: 3 })
+  await title.dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true })
+  await page.waitForTimeout(900)
+  assert.equal(await title.evaluate((el) => el === document.activeElement), true)
+  assert.equal(await raw('旅行手记/未命名.md'), '原文')
+  await client.send('Input.insertText', { text: '汉' })
+  await title.press('Enter')
+  await page.getByRole('tab', { name: '文件汉.md' }).waitFor()
+  await title.fill('不允许/跨目录')
+  await title.press('Enter')
+  await page.getByText(/已保留.*文件汉/).waitFor()
+  assert.equal(await title.inputValue(), '文件汉')
+  assert.equal(await raw('旅行手记/文件汉.md'), '原文')
+  await title.fill('')
+  await title.press('Enter')
+  await page.getByRole('tab', { name: '未命名.md' }).waitFor()
+  assert.equal(await title.inputValue(), '未命名')
+  assert.equal(await editor.locator('p').textContent(), '原文')
+})
+
+test('blank titles do not rename notes when the body begins with text, a list, a quote or a heading', async (t) => {
   const { page, editor, raw, save } = await setup(t)
+  let count = 0
   for (const [prefix, selector] of [
     ['', 'p'],
     ['- ', 'ul li p'],
     ['1. ', 'ol li p'],
     ['> ', 'blockquote p'],
+    ['# ', 'h1'],
     ['## ', 'h2'],
   ]) {
-    const previous = await editor.elementHandle()
-    await page.keyboard.press(mod + 't')
-    await previous.waitForElementState('hidden')
-    await page.locator('.ProseMirror:focus').waitFor()
+    await newBody(page)
     if (prefix) await page.keyboard.type(prefix)
-    else await page.keyboard.press('Enter')
     await page.keyboard.insertText('内容')
     assert.equal(await editor.locator(selector).textContent(), '内容')
-    assert.equal(await editor.locator('h1').count(), 0)
     await save()
-    await page.locator('.busy').waitFor({ state: 'detached' })
-    const name = await page.locator('.current-crumb b').textContent()
+    const name = ++count === 1 ? '未命名.md' : '未命名 ' + count + '.md'
+    assert.equal(await page.locator('.current-crumb b').textContent(), name)
     assert.equal(await raw('旅行手记/' + name), prefix + '内容')
   }
 })
@@ -2878,8 +3017,7 @@ test('Enter splits a nonempty numbered item and exits on the next empty one', as
 
 test('Enter on the first empty number removes the list and leaves the caret in body text', async (t) => {
   const { page, editor } = await setup(t)
-  await page.keyboard.press(mod + 'n')
-  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await newBody(page)
   await page.keyboard.type('1. ')
   await editor.locator('ol li p').waitFor()
   await page.keyboard.press('Enter')
@@ -3021,9 +3159,10 @@ async function imeBackspace(editor) {
   })
 }
 
-test('cancelling one pinyin letter preserves an empty title until the next real Backspace', async (t) => {
+test('cancelling one pinyin letter preserves an empty body heading until the next real Backspace', async (t) => {
   const { page, editor } = await setup(t)
-  await page.keyboard.press(mod + 'n')
+  await newBody(page)
+  await page.keyboard.type('# ')
   await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
   const client = await page.context().newCDPSession(page)
   await client.send('Input.imeSetComposition', { text: 'h', selectionStart: 1, selectionEnd: 1 })
@@ -3238,8 +3377,7 @@ test('native paragraph input after IME commit follows the same numbered list rul
 
 test('Mod+L toggles task checkboxes in rich text and saves standard Markdown', async (t) => {
   const { page, editor, raw, save } = await setup(t)
-  await page.keyboard.press(mod + 'n')
-  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await newBody(page)
   await page.keyboard.press(mod + 'l')
   const boxes = editor.locator('input[type="checkbox"]')
   assert.equal(await boxes.count(), 1)
@@ -3301,13 +3439,12 @@ test('hover shows the heading level in the margin in both views without moving o
 
 test('Chinese quote marker works immediately, accepts an optional space and saves standard Markdown', async (t) => {
   const { page, editor, by, save, raw } = await setup(t)
-  await page.keyboard.press(mod + 'n')
-  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await newBody(page)
   await page.keyboard.insertText('》')
   const quote = editor.locator('blockquote p')
   await quote.waitFor()
   await page.keyboard.press('Backspace')
-  await editor.locator('h1', { hasText: '》' }).waitFor()
+  await editor.locator('p', { hasText: '》' }).waitFor()
   await page.keyboard.press('Backspace')
   await page.keyboard.insertText('》')
   await quote.waitFor()
@@ -3315,8 +3452,7 @@ test('Chinese quote marker works immediately, accepts an optional space and save
   await page.keyboard.insertText('代入法')
   assert.equal(await quote.textContent(), '代入法')
   await save()
-  await page.locator('.current-crumb b', { hasText: '代入法.md' }).waitFor()
-  assert.equal(await raw('旅行手记/代入法.md'), '> 代入法')
+  assert.equal(await raw('旅行手记/未命名.md'), '> 代入法')
   await by('阅读预览').click()
   assert.equal(await page.locator('.preview blockquote p').textContent(), '代入法')
   await by('富文本编辑').click()
@@ -3326,8 +3462,7 @@ test('Chinese quote marker works immediately, accepts an optional space and save
 
 test('Chinese quote accepts a full-width space together with text and preserves later spaces', async (t) => {
   const { page, editor } = await setup(t)
-  await page.keyboard.press(mod + 'n')
-  await page.locator('.ProseMirror:focus h1.is-empty').waitFor()
+  await newBody(page)
   await page.keyboard.insertText('》')
   const quote = editor.locator('blockquote p')
   await quote.waitFor()
@@ -3437,7 +3572,7 @@ test('tabs keep undo, order, position, editing mode and active path across switc
   await page.keyboard.insertText('写')
   await page.locator('.area').evaluate((el) => (el.scrollTop = 960))
   await page.keyboard.press(mod + 't')
-  await page.locator('.current-crumb b', { hasText: '未命名笔记' }).waitFor()
+  await page.locator('.current-crumb b', { hasText: '未命名' }).waitFor()
   await by('Markdown 源码').click()
   await page.locator('.cm-content').waitFor()
   await page.keyboard.press('Control+Shift+Tab')
@@ -3860,11 +3995,11 @@ test('a new note finishes saving and receives a title after switching panes', as
   await by('向右分屏').click()
   await by('关闭空白分屏').waitFor()
   await page.keyboard.press(mod + 't')
-  await page.locator('.pane.focused .ProseMirror:focus').waitFor()
+  await page.locator('.pane.focused .note-title:focus').waitFor()
   await page.keyboard.insertText('跨栏写作')
   await page.locator('.pane').first().locator('h1').click()
   await page.getByRole('tab', { name: '跨栏写作.md' }).waitFor()
-  assert.match(await raw('跨栏写作.md'), /跨栏写作/)
+  assert.equal(await raw('跨栏写作.md'), '')
   assert.equal(await page.locator('.current-crumb b').textContent(), '京都散步计划.md')
 })
 
@@ -4344,7 +4479,7 @@ test('TeX formulas in tables and blocks render offline and survive rich editing 
   for (const raw of [...formulas, block, '\\[a < b\\]', '\\$不渲染$'])
     assert.ok(written.includes(raw), written)
   await by('阅读预览').click()
-  await page.locator('.preview.paper').waitFor()
+  await page.locator('.preview .paper').waitFor()
   await check()
   await by('Markdown 源码').click()
   await page.locator('.cm-line', { hasText: '$2^{n+1}$' }).waitFor()

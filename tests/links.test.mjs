@@ -11,7 +11,7 @@ const code = await build({
   write: false,
 })
 globalThis.window = {}
-const { rewriteLinks, applyMove, initialTitle, notePath, relativePath, imageTemplate, planNote, copySource } =
+const { rewriteLinks, applyMove, noteTitle, notePath, relativePath, imageTemplate, planNote, copySource } =
   await import('data:text/javascript;base64,' + Buffer.from(code.outputFiles[0].contents).toString('base64'))
 test('moves both ends, preserves formatting, code, title, query, anchor, BOM and CRLF', () => {
   assert.equal(
@@ -77,11 +77,19 @@ test('stale plans abort before moving and failed writes undo earlier changes', a
   assert.equal(files.b, 'external')
 })
 test('safe titles, numbering and standalone relative paths on both hosts', async () => {
-  assert.equal(initialTitle('# 调研: 计划?\n正文'), '调研 计划')
-  assert.equal(initialTitle('CON'), '_CON')
+  assert.equal(noteTitle('资料/会议.记录.MARKDOWN'), '会议.记录')
+  assert.equal(noteTitle('a/# 调研.mdown'), '# 调研')
+  const folder = { list: async () => [{ path: 'a/已存在.mdown' }] }
+  assert.equal(await notePath(folder, 'a', '已存在', 'a/原名.MDOWN'), 'a/已存在 2.MDOWN')
+  assert.equal(await notePath(folder, 'a', '已存在', 'a/已存在.mdown'), 'a/已存在.mdown')
+  assert.equal(await notePath(folder, 'a', '   ', 'a/原名.md'), 'a/未命名.md')
+  assert.equal(await notePath({}, '', '新名', '/原名.MD'), '/新名.MD')
+  assert.equal(await notePath({}, 'C:', '甲', 'C:/乙.md'), 'C:/甲.md')
+  await assert.rejects(notePath(folder, 'a', '../目录'), /特殊符号/)
+  await assert.rejects(notePath(folder, 'a', 'CON'), /保留名称/)
   assert.equal(
-    await notePath({ list: async () => [{ path: 'a/未命名笔记.md' }, { path: 'a/未命名笔记 2.MD' }] }, 'a'),
-    'a/未命名笔记 3.md',
+    await notePath({ list: async () => [{ path: 'a/未命名.md' }, { path: 'a/未命名 2.MD' }] }, 'a'),
+    'a/未命名 3.md',
   )
   assert.equal(relativePath('/tmp/a/test.md', '../b.jpg'), '/tmp/b.jpg')
   assert.equal(relativePath('C:/a/test.md', '../b.jpg'), 'C:/b.jpg')

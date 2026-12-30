@@ -89,9 +89,20 @@ internal sealed class OpenNotes
             var result = picture.Perform(new(0, "read", Path.GetFileName(image), picture.Token));
             if (result is Document {Kind: "image"}) return result;
         }
-        if (request.Action is not ("read" or "write")) throw new IOException("请先打开文件所在的文件夹。");
         var folder = new Folder(Path.GetDirectoryName(path)!);
-        return folder.Perform(request with { Path = Path.GetFileName(path), Token = folder.Token });
+        var local = request with { Path = Path.GetFileName(path), Token = folder.Token };
+        if (request.Action == "rename" && request.Name is string name && request.Version != null)
+        {
+            // Folder validates a single filename and refuses to overwrite an existing file.
+            if (Path.GetExtension(name) != Path.GetExtension(path))
+                throw new IOException("请保留笔记扩展名。");
+            folder.Perform(local);
+            paths.Remove(request.Path);
+            paths.Add(request.Path[..(request.Path.LastIndexOf('/') + 1)] + name);
+            return true;
+        }
+        if (request.Action is not ("read" or "write")) throw new IOException("请先打开文件所在的文件夹。");
+        return folder.Perform(local);
     }
 
     public static async Task<bool> Print(CoreWebView2 view, Form owner, Request request, string? testPath)

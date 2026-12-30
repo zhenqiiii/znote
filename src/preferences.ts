@@ -31,7 +31,6 @@ export type ReadingPosition = { mode: Mode; scroll: number; cursor: number; bloc
 export type WorkspaceState = {
   tabs?: string[]
   layout?: string
-  unnamed?: string[]
   positions?: Record<string, ReadingPosition>
   stars?: string[]
   last?: string
@@ -83,10 +82,8 @@ function localState(path: string): WorkspaceState {
   const state: WorkspaceState = {}
   const layout = readLocal('layout:' + path)
   if (typeof layout === 'string') state.layout = layout
-  for (const key of ['tabs', 'unnamed'] as const) {
-    const items = readLocal(key + ':' + path)
-    if (Array.isArray(items)) state[key] = items.filter((item) => typeof item === 'string')
-  }
+  const tabs = readLocal('tabs:' + path)
+  if (Array.isArray(tabs)) state.tabs = tabs.filter((item) => typeof item === 'string')
   const positions = readLocal('positions:' + path)
   if (positions && typeof positions === 'object' && !Array.isArray(positions))
     state.positions = positions as WorkspaceState['positions']

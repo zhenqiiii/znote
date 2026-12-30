@@ -850,6 +850,12 @@ internal sealed class MainWindow : Form
         OpenFiles([extra]);
         await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='Standalone' && document.querySelector('.ProseMirror img')?.naturalWidth>0");
         if (config.Paths.Length != 1) throw new IOException("打开单文件不应添加笔记空间。");
+        await core.ExecuteScriptAsync("document.querySelector('.note-title').select()");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"独立笔记"}""");
+        await core.ExecuteScriptAsync("window.znoteCommand('s')");
+        await WaitFor("document.querySelector('.current-crumb b')?.textContent==='独立笔记.md' && !document.querySelector('.busy')");
+        if (File.Exists(extra) || File.ReadAllText(Path.Combine(data, "独立笔记.md")) != "# Standalone\n\n![image](image.jpg)\n\nTest text")
+            throw new IOException("单独打开的笔记改名后内容发生了变化。");
         await Context(".tab.selected", "向右分屏");
         await WaitFor("document.querySelectorAll('.pane .ProseMirror').length===2 && !!document.querySelector('.divider.x')");
         using var divider = JsonDocument.Parse(await core.ExecuteScriptAsync("""
@@ -935,9 +941,21 @@ internal sealed class MainWindow : Form
         await WaitFor("!!document.querySelector('.root-files [title=\"changed.md\"]')");
 
         await core.ExecuteScriptAsync("window.znoteCommand('n')");
-        await WaitFor("!!document.querySelector('.ProseMirror:focus h1:empty, .ProseMirror:focus h1.is-empty')");
+        await WaitFor("document.querySelector('.note-title:focus')?.value==='未命名' && !!document.querySelector('.ProseMirror p')");
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"lec3"}""");
-        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3'");
+        await WaitFor("document.querySelector('.note-title')?.value==='lec3'");
+        async Task Press(string key, string code, int windowsVirtualKeyCode, int modifiers = 0)
+        {
+            foreach (var type in new[] { "rawKeyDown", "keyUp" })
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                    JsonSerializer.Serialize(new { type, key, code, windowsVirtualKeyCode, modifiers }));
+        }
+        await Press("Enter", "Enter", 13);
+        await WaitFor("!!document.querySelector('.ProseMirror:focus p')");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"#"}""");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":" "}""");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"章节"}""");
+        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='章节'");
         var hover = await core.ExecuteScriptAsync("""
             (() => {
                 const r = document.querySelector('.ProseMirror h1').getBoundingClientRect();
@@ -946,14 +964,8 @@ internal sealed class MainWindow : Form
             """);
         await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", hover);
         await WaitFor("getComputedStyle(document.querySelector('.ProseMirror h1'), '::before').content.includes('H1')");
-        async Task Press(string key, string code, int windowsVirtualKeyCode, int modifiers = 0)
-        {
-            foreach (var type in new[] { "rawKeyDown", "keyUp" })
-                await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
-                    JsonSerializer.Serialize(new { type, key, code, windowsVirtualKeyCode, modifiers }));
-        }
         await Press("Enter", "Enter", 13);
-        await WaitFor("!!document.querySelector('.ProseMirror p')");
+        await WaitFor("!!document.querySelector('.ProseMirror h1 + p')");
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"》"}""");
         await WaitFor("!!document.querySelector('.ProseMirror blockquote p')");
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":" "}""");
@@ -963,12 +975,12 @@ internal sealed class MainWindow : Form
         await WaitFor("document.querySelector('.current-crumb b')?.textContent==='lec3.md' && !document.querySelector('.busy')");
         var titleLarger = await core.ExecuteScriptAsync("""
             (() => {
-                const size = tag => parseFloat(getComputedStyle(document.querySelector('.ProseMirror ' + tag)).fontSize);
-                return size('h1') > size('p');
+                const size = selector => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
+                return size('.note-title') > size('.ProseMirror p') && size('.ProseMirror h1') > size('.ProseMirror p');
             })()
             """);
         var note = Directory.GetFiles(SamplePath, "lec3.md", SearchOption.AllDirectories).Single();
-        if (titleLarger != "true" || File.ReadAllText(note).ReplaceLineEndings("\n") != "# lec3\n\n> 正文")
+        if (titleLarger != "true" || File.ReadAllText(note).ReplaceLineEndings("\n") != "# 章节\n\n> 正文")
             throw new IOException("新笔记的标题字号或引用保存格式不正确。");
 
         var keys = Path.Combine(data, "Keys.md");
@@ -1000,7 +1012,7 @@ internal sealed class MainWindow : Form
         await core.CallDevToolsProtocolMethodAsync("Input.insertText", """{"text":"独立正文"}""");
         await WaitFor("document.querySelector('.ProseMirror ol + p + p')?.textContent==='独立正文'");
         await core.ExecuteScriptAsync("window.znoteCommand('w')");
-        await WaitFor("document.querySelector('.ProseMirror h1')?.textContent==='lec3' && !document.querySelector('.busy')");
+        await WaitFor("document.querySelector('.note-title')?.value==='lec3' && !document.querySelector('.busy')");
         if (File.ReadAllText(keys).ReplaceLineEndings("\n") != "#### 标题\n\n- [ ] 正文\n\n1. 第一项<br>补充\n2. 第二项\n\n列表后正文\n\n独立正文")
             throw new IOException("标题、待办清单、有序列表或退格后的正文保存格式不正确。");
     }
