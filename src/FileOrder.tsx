@@ -36,11 +36,10 @@ const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base'
 export function orderEntries(entries: Entry[], { field, direction }: FileOrder) {
   const sign = direction === 'asc' ? 1 : -1
   return [...entries].sort((a, b) => {
-    if (a.dir !== b.dir) return a.dir ? -1 : 1
     if (field !== 'name') {
       const left = a[field]
       const right = b[field]
-      // Undated items stay at the end of their group in either direction.
+      // Undated entries stay last in either direction.
       if (left == null && right != null) return 1
       if (right == null && left != null) return -1
       if (left != null && right != null && left !== right) return sign * (left - right)

@@ -2032,45 +2032,91 @@ test('the settings page scrolls within a small desktop window and keeps the back
   assert.ok(await page.locator('.sidebar').isHidden())
 })
 
-test('file order covers all six choices, child folders, saves and workspace persistence', async (t) => {
+test('sidebar names are slightly smaller than body text and leave room for row actions', async (t) => {
+  const { page } = await desktop(t)
+  const path = '资料/很长的文件名用于检查省略号和扩展名.md'
+  await page.evaluate((path) => {
+    window.entries = {
+      '': [
+        { path: '资料', dir: true },
+        { path: '笔记.md', dir: false },
+      ],
+      资料: [{ path, dir: false }],
+    }
+  }, path)
+  await page.getByRole('button', { name: '刷新目录' }).click()
+  const folder = page.locator('.root-files .file[title="资料"]')
+  await folder.click()
+  const file = page.locator('.root-files .file[title="' + path + '"]')
+  await file.hover()
+  await page.getByRole('button', { name: '操作 ' + path, exact: true }).waitFor()
+  const size = (locator) => locator.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+  const expected = (await size(page.locator('.ProseMirror'))) - 2
+  assert.equal(await size(folder.locator('.name')), expected)
+  assert.equal(await size(file.locator('.name')), expected)
+  assert.equal(await size(page.locator('.favorites .name')), expected)
+  const layout = await file.evaluate((el) => {
+    const name = el.querySelector('.name')
+    const suffix = el.querySelector('.suffix').getBoundingClientRect()
+    const actions = el.parentElement.querySelector('.row-hit').getBoundingClientRect()
+    const tree = el.closest('.tree-scroll')
+    return {
+      truncated: name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis',
+      suffixVisible: suffix.width > 0 && suffix.right <= actions.left,
+      overflow: tree.scrollWidth > tree.clientWidth,
+    }
+  })
+  assert.deepEqual(layout, { truncated: true, suffixVisible: true, overflow: false })
+  await page.getByRole('textbox', { name: '搜索文件' }).fill('很长')
+  assert.equal(await size(page.locator('.matches .name')), expected)
+})
+
+test('file order mixes folders and files at every level and persists per workspace', async (t) => {
   const { page, pick } = await desktop(t)
   await page.evaluate(() => {
     window.entries = {
       '': [
-        { path: '10.md', dir: false, modified: 3, created: 2 },
-        { path: '资料', dir: true, modified: 1, created: 1 },
+        { path: '10.md', dir: false, modified: 4, created: 2 },
+        { path: '资料', dir: true, modified: 3, created: 3 },
         { path: '2.md', dir: false, modified: 2, created: 1 },
-        { path: '笔记.md', dir: false, modified: 1, created: 3 },
+        { path: '笔记.md', dir: false, modified: 1, created: 4 },
       ],
       资料: [
-        { path: '资料/A.md', dir: false, modified: 2, created: 1 },
-        { path: '资料/B.md', dir: false, modified: 1, created: 2 },
+        { path: '资料/B', dir: true, modified: 20, created: 20 },
+        { path: '资料/A.md', dir: false, modified: 20, created: 10 },
+        { path: '资料/C.md', dir: false, modified: 10, created: 30 },
+      ],
+      '资料/B': [
+        { path: '资料/B/D', dir: true },
+        { path: '资料/B/C.md', dir: false },
+        { path: '资料/B/A', dir: true, modified: 50 },
+        { path: '资料/B/B.md', dir: false, modified: 60 },
       ],
     }
   })
   const by = (name) => page.getByRole('button', { name, exact: true })
   await by('刷新目录').click()
   await page.locator('.root-files .file[title="资料"]').click()
-  const check = async (expected, child) => {
+  const check = async (root, child) => {
     await page.waitForFunction(
-      ([order, firstChild]) => {
-        const names = Array.from(
-          document.querySelectorAll('.root-files > div > .row .file'),
-          (el) => el.title,
-        )
-        return names.join(',') === order && document.querySelector('.branch .file')?.title === firstChild
+      ([root, child]) => {
+        const names = (selector) =>
+          Array.from(document.querySelectorAll(selector + ' > div > .row .file'), (el) =>
+            el.title.split('/').pop(),
+          ).join(',')
+        return names('.root-files') === root && names('.root-files > div > .branch') === child
       },
-      ['资料,' + expected, '资料/' + child + '.md'],
+      [root, child],
     )
   }
-  await check('2.md,10.md,笔记.md', 'A')
+  await check('2.md,10.md,笔记.md,资料', 'A.md,B,C.md')
   for (const [choice, expected, child] of [
-    ['文件名 降序', '笔记.md,10.md,2.md', 'B'],
-    ['文件名 升序', '2.md,10.md,笔记.md', 'A'],
-    ['创建时间 旧到新', '2.md,10.md,笔记.md', 'A'],
-    ['创建时间 新到旧', '笔记.md,10.md,2.md', 'B'],
-    ['修改时间 旧到新', '笔记.md,2.md,10.md', 'B'],
-    ['修改时间 新到旧', '10.md,2.md,笔记.md', 'A'],
+    ['文件名 降序', '资料,笔记.md,10.md,2.md', 'C.md,B,A.md'],
+    ['文件名 升序', '2.md,10.md,笔记.md,资料', 'A.md,B,C.md'],
+    ['创建时间 旧到新', '2.md,10.md,资料,笔记.md', 'A.md,B,C.md'],
+    ['创建时间 新到旧', '笔记.md,资料,10.md,2.md', 'C.md,B,A.md'],
+    ['修改时间 旧到新', '笔记.md,2.md,资料,10.md', 'C.md,A.md,B'],
+    ['修改时间 新到旧', '10.md,资料,2.md,笔记.md', 'A.md,B,C.md'],
   ]) {
     await by('文件排序').click()
     await checkMenu(page)
@@ -2087,10 +2133,25 @@ test('file order covers all six choices, child folders, saves and workspace pers
     await by(choice).click()
     await check(expected, child)
   }
+  await page.locator('.file[title="资料/B"]').click()
+  const deep = page.locator('.branch .branch .file')
+  await deep.last().waitFor()
+  assert.deepEqual(await deep.evaluateAll((items) => items.map((el) => el.title)), [
+    '资料/B/B.md',
+    '资料/B/A',
+    '资料/B/C.md',
+    '资料/B/D',
+  ])
   await page.locator('.paper h1').click()
   await page.keyboard.insertText('更新')
   await page.locator('.save-text').click()
-  await check('笔记.md,10.md,2.md', 'A')
+  await check('笔记.md,10.md,资料,2.md', 'A.md,B,C.md')
+  await page.evaluate(() => {
+    window.entries.资料.find((e) => e.path === '资料/B').modified = 40
+    window.dispatchEvent(new Event('znote:changed'))
+  })
+  await check('笔记.md,10.md,资料,2.md', 'B,A.md,C.md')
+  assert.equal(await deep.count(), 4)
   await pick('/实验/research')
   await page.locator('.paper h1').waitFor({ state: 'detached' })
   await by('文件排序').click()
