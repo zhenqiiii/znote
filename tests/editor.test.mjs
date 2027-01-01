@@ -3532,7 +3532,55 @@ test('Chinese quote accepts a full-width space together with text and preserves 
   assert.equal(await quote.textContent(), '第一句 第二句')
 })
 
-test('Chinese IME commits a quote only on an empty line and preserves book titles and code', async (t) => {
+async function placeCaretAtStart(block) {
+  await block.evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, 0)
+  })
+}
+
+test('Chinese and English quote markers wrap existing text on space and preserve formatting', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  const line = '一段**加粗**文字'
+  await raw(travel, [line, '中间段落', line].join('\n\n'))
+  await page.reload()
+  for (const [index, marker] of ['>', '》'].entries()) {
+    const paragraph = editor.locator(':scope > p', { hasText: '一段' }).first()
+    await placeCaretAtStart(paragraph)
+    await page.keyboard.insertText(marker)
+    assert.equal(await paragraph.textContent(), marker + '一段加粗文字')
+    await page.keyboard.press('Space')
+    assert.equal(await editor.locator('blockquote').count(), index + 1, marker)
+    const quote = editor.locator('blockquote p').nth(index)
+    assert.equal(await quote.textContent(), '一段加粗文字')
+    assert.equal(await quote.locator('strong').textContent(), '加粗')
+    await page.keyboard.insertText('原文')
+    assert.equal(await quote.textContent(), '原文一段加粗文字')
+  }
+  await save()
+  assert.equal(await raw(travel), ['> 原文' + line, '中间段落', '> 原文' + line].join('\n\n'))
+  await page.reload()
+  await editor.locator('blockquote p').last().waitFor()
+  assert.deepEqual(await editor.locator('blockquote p').allTextContents(), Array(2).fill('原文一段加粗文字'))
+})
+
+test('Chinese quote waits for a space after IME commit and keeps existing headings intact', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '已有正文\n\n普通段落\n\n## 原有标题')
+  await page.reload()
+  await placeCaretAtStart(editor.locator('p').first())
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', { text: '》', selectionStart: 1, selectionEnd: 1 })
+  await client.send('Input.insertText', { text: '》' })
+  assert.equal(await editor.locator('p').first().textContent(), '》已有正文')
+  await page.keyboard.press('Space')
+  assert.equal(await editor.locator('blockquote p').textContent(), '已有正文')
+  await placeCaretAtStart(editor.locator('h2'))
+  await page.keyboard.insertText('》\u3000')
+  assert.equal(await editor.locator('blockquote h2').textContent(), '原有标题')
+})
+
+test('Chinese IME commits the bare marker on an empty line and preserves book titles and code', async (t) => {
   const { page, editor, raw, save } = await setup(t)
   await raw(travel, '# 读书\n\n《原理\n\n```\n例子\n```')
   await page.reload()

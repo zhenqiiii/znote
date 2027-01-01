@@ -257,12 +257,15 @@ const chineseQuote = Extension.create({
         handler(props) {
           const { state, range, match } = props
           const start = state.doc.resolve(range.from)
-          // Only a standalone marker on an empty line starts a quote.
-          if (start.parentOffset || start.end() !== range.to) return null
-          if (start.parent.type === state.schema.nodes.heading) props.commands.setParagraph()
-          else if (start.parent.type !== state.schema.nodes.paragraph) return null
+          const { paragraph, heading } = state.schema.nodes
+          const bareMarker = match[0] === '》'
+          const emptyLine = start.end() === range.to
+          // Before existing text, wait for a space just like the Markdown shortcut.
+          if (start.parentOffset || (bareMarker && !emptyLine)) return null
+          if (start.parent.type !== paragraph && start.parent.type !== heading) return null
+          if (emptyLine && start.parent.type === heading) props.commands.setParagraph()
           if (wrap.handler(props) === null) return null
-          state.tr.setMeta(afterQuote, match[0] === '》')
+          state.tr.setMeta(afterQuote, bareMarker)
         },
       }),
     ]
