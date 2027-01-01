@@ -753,6 +753,16 @@ main[hidden] {
 .area.rich {
   cursor: text;
 }
+.area.html-preview {
+  overflow: hidden;
+}
+.html-preview > iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+  color-scheme: light;
+}
 .area,
 .paper {
   --gutter: clamp(32px, 7cqw, 96px);

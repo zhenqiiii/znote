@@ -6,16 +6,16 @@ import CoreServices
 struct OpenNotes {
     private(set) var paths = Set<String>()
 
-    static func isNote(_ url: URL) -> Bool {
-        url.isFileURL && ["md", "markdown", "mdown"].contains(url.pathExtension.lowercased())
+    static func canOpen(_ url: URL) -> Bool {
+        url.isFileURL && ["md", "markdown", "mdown", "html", "htm"].contains(url.pathExtension.lowercased())
     }
 
     mutating func restore(_ saved: [String]) {
-        paths.formUnion(saved.filter { $0.hasPrefix("/") && Self.isNote(URL(fileURLWithPath: $0)) })
+        paths.formUnion(saved.filter { $0.hasPrefix("/") && Self.canOpen(URL(fileURLWithPath: $0)) })
     }
 
     mutating func accept(_ urls: [URL]) -> [String] {
-        urls.filter(Self.isNote).compactMap { url in
+        urls.filter(Self.canOpen).compactMap { url in
             let path = url.standardizedFileURL.path
             guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeRegular
                 else { return nil }
@@ -33,7 +33,7 @@ struct OpenNotes {
     // A title edit can only change the name of the opened file within its own directory.
     func rename(_ path: String, to name: String, version: String) throws -> String {
         let url = try resolve(path)
-        guard Self.isNote(url), !name.contains("/"), !name.contains("\\"),
+        guard Self.canOpen(url), !name.contains("/"), !name.contains("\\"),
               (name as NSString).pathExtension == url.pathExtension else {
             throw NoteError("请保留笔记所在的目录和扩展名。")
         }
@@ -55,6 +55,12 @@ struct OpenNotes {
             if let text = request["text"] as? String, let version = request["version"] as? String {
                 return try folder.write(url.lastPathComponent, text: text, version: version)
             }
+        case "readHtmlAsset":
+            guard ["html", "htm"].contains(url.pathExtension.lowercased()),
+                  let path = request["name"] as? String else { break }
+            let ext = (path as NSString).pathExtension.lowercased()
+            guard Folder.images[ext] != nil || ["css", "js", "mjs", "svg"].contains(ext) else { break }
+            return try folder.read(path)
         case "readImage":
             if let path = request["name"] as? String, path.hasPrefix("/"), !path.hasPrefix("//") {
                 let image = URL(fileURLWithPath: path)
@@ -140,7 +146,7 @@ struct OpenNotes {
     private func notes(_ sender: NSDraggingInfo) -> [URL] {
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return urls.filter(OpenNotes.isNote)
+        return urls.filter(OpenNotes.canOpen)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

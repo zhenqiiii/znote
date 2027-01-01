@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { external, isNote, localPath } from './files'
+import { external, isHtml, isNote, localPath } from './files'
 import { native, webview } from './platform'
 import type { Session } from './session'
 
@@ -65,13 +65,13 @@ export function useFiles(
     }
     function drop(e: DragEvent) {
       if (!e.dataTransfer) return
-      const files = Array.from(e.dataTransfer.files).filter((f) => isNote(f.name))
+      const files = Array.from(e.dataTransfer.files).filter((f) => isNote(f.name) || isHtml(f.name))
       if (!files.length) return
       e.preventDefault()
       e.stopPropagation()
       if (webview?.postMessageWithAdditionalObjects)
         webview.postMessageWithAdditionalObjects({ action: 'drop', id: 0 }, files)
-      else if (!native) notify('请用 Znote 桌面版直接打开本地笔记。')
+      else if (!native) notify('请用 Znote 桌面版直接打开本地文件。')
     }
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault()

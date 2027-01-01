@@ -116,7 +116,7 @@ export function FileIcon({ path, size = 16 }: { path: string; size?: number }) {
   if (isNote(path)) return <FileText size={size} />
   if (isImage(path) || suffix === 'svg') return <Image className="purple" size={size} />
   if (suffix === 'json') return <FileJson className="amber" size={size} />
-  if (/^(py|js|ts|jsx|tsx|c|html|css|sh|swift|yaml|rs|java)$/.test(suffix))
+  if (/^(py|js|ts|jsx|tsx|c|html?|css|sh|swift|yaml|rs|java)$/.test(suffix))
     return <FileCode2 className="blue" size={size} />
   if (/^(csv|xlsx?|tsv)$/.test(suffix)) return <Table2 className="green" size={size} />
   if (/^(zip|gz|tar|rar)$/.test(suffix)) return <FileArchive size={size} />

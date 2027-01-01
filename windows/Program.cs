@@ -26,6 +26,7 @@ internal sealed class MainWindow : Form
 {
     private const string Origin = "https://znote.invalid/";
     private const string Home = Origin + "index.html";
+    private const string Interactive = Origin + "interactive.html";
     private static readonly Assembly Resources = typeof(MainWindow).Assembly;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 
@@ -142,6 +143,8 @@ internal sealed class MainWindow : Form
             core.NewWindowRequested += (_, args) => args.Handled = true;
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.NavigationStarting += (_, args) => args.Cancel = args.Uri != Home || ready;
+            core.FrameNavigationStarting += (_, args) =>
+                args.Cancel = args.Uri.Split('#')[0] is not ("about:srcdoc" or "about:blank" or Interactive);
             core.DownloadStarting += (_, args) => args.Cancel = true;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
@@ -149,7 +152,7 @@ internal sealed class MainWindow : Form
             {
                 var type = args.Request.Uri switch
                 {
-                    Home => "text/html",
+                    Home or Interactive => "text/html",
                     Origin + "app.js" => "text/javascript",
                     Origin + "app.css" => "text/css",
                     _ => null
@@ -1045,6 +1048,22 @@ internal sealed class MainWindow : Form
                 if (await other.web.CoreWebView2.ExecuteScriptAsync(
                         "document.querySelector('.ProseMirror h1')?.textContent === '直接打开'") == "true") break;
                 if (i == 99) throw new IOException("新窗口没有打开单个 Markdown 文件。");
+            }
+            var html = Path.Combine(data, "网页.HTM");
+            File.WriteAllText(html, "<link rel='stylesheet' href='sample.css'><h1>网页示例</h1>");
+            File.WriteAllText(Path.Combine(data, "sample.css"), "h1 { color: teal }");
+            other.OpenFiles([html]);
+            for (var i = 0; i < 100; i++)
+            {
+                await Task.Delay(80);
+                if (await other.web.CoreWebView2.ExecuteScriptAsync("""
+                    (() => {
+                        const frame = document.querySelector('.html-preview iframe');
+                        return frame?.getAttribute('sandbox') === '' && frame.srcdoc.includes('color: teal')
+                            && frame.srcdoc.includes('网页示例');
+                    })()
+                    """) == "true") break;
+                if (i == 99) throw new IOException("新窗口没有以静态预览打开 HTML 文件。");
             }
         }
         finally

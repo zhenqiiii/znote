@@ -20,7 +20,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt"
                       LogicalName="WebView2/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../dist/index.html;../dist/app.js;../dist/app.css;../dist/app.js.LEGAL.txt"
+    <EmbeddedResource Include="../dist/index.html;../dist/interactive.html;../dist/app.js;../dist/app.css;../dist/app.js.LEGAL.txt"
                       LogicalName="web/%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="../samples/**/*" Exclude="../samples/**/.DS_Store"
                       LogicalName="samples/%(RecursiveDir)%(Filename)%(Extension)" WithCulture="false" />

@@ -6,7 +6,8 @@ import type { Editor } from '@tiptap/core'
 import { count, richCount, sourceCount } from './count'
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { ArrowUpRight, FileQuestion, FileText, X, AlertCircle, Copy, RotateCcw } from 'lucide-react'
-import { base, errorText, ext, external, isNote, relativePath, untitled } from './files'
+import { base, errorText, ext, external, isHtml, isNote, relativePath, untitled } from './files'
+import { HtmlControls, HtmlPreview } from './HtmlPreview'
 import { storeImage, type AttachmentLocation } from './attachments'
 import { renderPreview, requiresPreview, richEditor } from './markdown'
 import { sourceEditor } from './source'
@@ -186,6 +187,8 @@ export function Pane({
 }: Props) {
   const { path, data } = doc
   const note = data.kind === 'text' && isNote(path)
+  const html = data.kind === 'text' && isHtml(path)
+  const [reload, setReload] = useState(0)
   const area = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLInputElement>(null)
   const preview = useRef<HTMLDivElement>(null)
@@ -211,7 +214,8 @@ export function Pane({
     wasActive.current = active
   }, [active, resumeEditing, doc])
   const changeMode = (m: Mode) => {
-    if (m !== 'source') {
+    if (html) closeFind()
+    if (note && m !== 'source') {
       try {
         const protect = requiresPreview(doc.text)
         doc.limited = protect
@@ -264,8 +268,10 @@ export function Pane({
       if (mode === 'source') {
         current.source = source.current = sourceEditor(el, doc)
       } else if (mode === 'preview') {
-        current.preview = preview.current!
-        renderPreview(current.preview, doc)
+        if (note) {
+          current.preview = preview.current!
+          renderPreview(current.preview, doc)
+        }
       } else {
         doc.upload = upload
         if (doc.rich && doc.rich.text === doc.text) {
@@ -311,7 +317,7 @@ export function Pane({
       notify('这份文档无法完整显示，已切换到源码编辑。')
       doc.show('source')
     }
-  }, [doc, mode])
+  }, [doc, mode, html])
 
   const follow = (event: MouseEvent) => {
     const a = (event.target as Element).closest('a')
@@ -332,14 +338,14 @@ export function Pane({
     }
   }
 
-  const label = note ? 'Markdown' : ext(path).toUpperCase() || '文本'
+  const label = note ? 'Markdown' : html ? 'HTML' : ext(path).toUpperCase() || '文本'
   const length = useMemo(() => {
     if (mode === 'source') {
       const text = view?.source?.state.doc
       return text ? (note ? sourceCount(text) : text.lines) : 0
     }
     if (mode === 'rich') return editor ? richCount(editor) : 0
-    return count(doc.text)
+    return html ? doc.text.split('\n').length : count(doc.text)
   }, [doc, doc.revision, note, mode, editor, view])
   return (
     <>
@@ -375,7 +381,7 @@ export function Pane({
       <div className="work" data-doc={doc.id}>
         {data.kind === 'text' && (
           <div
-            className={'area ' + mode}
+            className={'area ' + mode + (html && mode === 'preview' ? ' html-preview' : '')}
             ref={area}
             onCompositionStart={() => (doc.composing = true)}
             onCompositionEnd={() => (doc.composing = false)}
@@ -391,7 +397,12 @@ export function Pane({
                 }}
               />
             )}
-            {mode === 'preview' && <div className="paper" ref={preview} />}
+            {mode === 'preview' &&
+              (html ? (
+                <HtmlPreview key={JSON.stringify([path, doc.interactive, reload])} doc={doc} />
+              ) : (
+                <div className="paper" ref={preview} />
+              ))}
           </div>
         )}
         {data.kind === 'image' && (
@@ -434,6 +445,7 @@ export function Pane({
             <ModeButtons mode={mode} change={changeMode} limited={limited} />
           </div>
         )}
+        {html && <HtmlControls doc={doc} change={changeMode} reload={() => setReload((n) => n + 1)} />}
         {data.kind !== 'other' ? <ZoomControls {...zoom} sync={sync} /> : sync}
       </footer>
     </>

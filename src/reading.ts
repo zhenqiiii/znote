@@ -4,6 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { NoteLexer } from './noteLexer'
 import { splitNote } from './markdown'
 import { macHost } from './platform'
+import { isHtml } from './files'
 import type { LocalDoc, Mode } from './document'
 
 export type View = {
@@ -98,14 +99,15 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void, a
     if (!previous || signal.aborted || doc.capture !== capture) return
     const same = mode === previous.mode
     let block = previous.block
-    if (!same && previous.mode === 'source') {
+    const html = isHtml(doc.path)
+    if (!same && !html && previous.mode === 'source') {
       block = Math.max(
         0,
         offsets(doc.text).findLastIndex((offset) => offset <= previous.block),
       )
     }
     if (source) {
-      const point = same ? previous.cursor : (offsets(doc.text)[block] ?? 0)
+      const point = same || html ? previous.cursor : (offsets(doc.text)[block] ?? 0)
       const anchor = Math.max(0, Math.min(point, source.state.doc.length))
       source.dispatch({
         selection: { anchor },

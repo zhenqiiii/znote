@@ -18,6 +18,7 @@ before(async () => {
     ['app.js', 'text/javascript'],
     ['app.css', 'text/css'],
     ['index.html', 'text/html'],
+    ['interactive.html', 'text/html'],
   ]) {
     files.set('/' + file, [mime, await readFile('dist/' + file)])
   }
@@ -107,6 +108,171 @@ async function setup(t) {
 }
 
 const travel = '旅行手记/京都散步计划.md'
+
+async function openHtml(t, name, html, assets = {}) {
+  const context = await setup(t)
+  const { page, by } = context
+  await page.evaluate(
+    async (files) => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('我的笔记')
+      for (const [path, content] of Object.entries(files)) {
+        const file = await dir.getFileHandle(path, { create: true })
+        const writer = await file.createWritable()
+        await writer.write(content)
+        await writer.close()
+      }
+    },
+    { ...assets, [name]: html },
+  )
+  await by('刷新目录').click()
+  await page.locator('.root-files .file[title="' + name + '"]').click()
+  const frame = page.frameLocator('iframe[title="HTML 静态预览"]')
+  await frame.locator('body').waitFor({ state: 'attached' })
+  return { ...context, frame }
+}
+
+test('HTML opens a static page, resolves relative styles and images, and preserves source bytes', async (t) => {
+  const name = '教程.HTML'
+  const html =
+    '\uFEFF<!doctype html>\r\n<html lang="zh"><head><title>页面</title>' +
+    '<link rel="stylesheet" href="样式.css?v=2"><style>h2{padding:13px}.sidebar{display:none}</style></head>' +
+    '<body><h2>示例</h2><img src="旅行手记/京都秋色.jpg"><p>正文</p>' +
+    '<script>document.querySelector("h2").textContent="意外执行"</script></body></html>'
+  const { page, frame, by, raw, save } = await openHtml(t, name, html, {
+    '样式.css': 'h2 {color:rgb(82, 60, 178)} p { background-image:url("./旅行手记/京都秋色.jpg") }',
+  })
+  const heading = frame.locator('h2')
+  assert.equal(await heading.textContent(), '示例')
+  assert.equal(await heading.evaluate((el) => getComputedStyle(el).color), 'rgb(82, 60, 178)')
+  assert.equal(await heading.evaluate((el) => getComputedStyle(el).paddingTop), '13px')
+  assert.ok(
+    await frame.locator('img').evaluate(async (el) => {
+      await el.decode()
+      return el.naturalWidth > 0
+    }),
+  )
+  assert.match(
+    await frame.locator('p').evaluate((el) => getComputedStyle(el).backgroundImage),
+    /data:image\/jpeg/,
+  )
+  assert.ok(await page.locator('.sidebar').isVisible())
+  assert.equal(await page.locator('.ProseMirror,.note-title,.cm-editor').count(), 0)
+  assert.equal(await raw(name, undefined, true), html)
+  await by('HTML 源码').click()
+  const editor = page.locator('.cm-content')
+  await editor.click()
+  await page.keyboard.press(selectAll)
+  await page.keyboard.insertText('<h1>新内容</h1>\n<p>第二行</p>')
+  await by('网页预览').click()
+  assert.equal(await frame.locator('h1').textContent(), '新内容')
+  await save()
+  assert.equal(await raw(name, undefined, true), '\uFEFF<h1>新内容</h1>\r\n<p>第二行</p>')
+  await page.reload()
+  assert.equal(await frame.locator('h1').textContent(), '新内容')
+})
+
+test('HTML scripts only run on request, stay isolated, and reset after editing or reopening', async (t) => {
+  const name = '交互.htm'
+  const html =
+    '<button onclick="this.textContent=add()">点击</button><p>静态</p>' +
+    '<script src="logic.js"></script><script>document.querySelector("p").textContent="运行中"</script>'
+  const { page, frame, by, raw } = await openHtml(t, name, html, {
+    'logic.js': 'let clicks=0; function add(){return "计数 "+(++clicks)}',
+  })
+  const enable = page.getByRole('button', { name: /^开启交互/ })
+  const live = page.frameLocator('iframe[title="HTML 交互预览"]').frameLocator('iframe[title="交互内容"]')
+  await frame.locator('button').click()
+  assert.equal(await frame.locator('button').textContent(), '点击')
+  assert.equal(await frame.locator('p').textContent(), '静态')
+  await enable.click()
+  await live.getByText('运行中').waitFor()
+  await live.locator('button').click()
+  assert.equal(await live.locator('button').textContent(), '计数 1')
+  assert.ok(
+    await live.locator('p').evaluate(() => {
+      try {
+        return !window.top.document
+      } catch {
+        return true
+      }
+    }),
+  )
+  await by('关闭交互').click()
+  assert.equal(await frame.locator('p').textContent(), '静态')
+  assert.equal(await raw(name), html)
+  await enable.click()
+  await live.getByText('运行中').waitFor()
+  await page.reload()
+  assert.equal(await frame.locator('p').textContent(), '静态')
+  await enable.click()
+  await live.getByText('运行中').waitFor()
+  await by('HTML 源码').click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.press(selectAll)
+  await page.keyboard.insertText('<h2>修改后</h2><script>document.body.textContent="已执行"</script>')
+  await by('网页预览').click()
+  assert.equal(await frame.locator('h2').textContent(), '修改后')
+})
+
+test('HTML refresh reads updated styles, keeps fragment links inside the page and searches source', async (t) => {
+  const html =
+    '<link rel="stylesheet" href="page.css"><a href="#end">末尾</a>' +
+    '<div style="height:1800px"></div><p id="end">结论</p>'
+  const { page, frame, by, raw } = await openHtml(t, '文档.html', html, { 'page.css': 'p{color:teal}' })
+  const end = frame.locator('#end')
+  await frame.getByText('末尾').click()
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+  assert.ok(await end.evaluate((el) => el.getBoundingClientRect().top < innerHeight))
+  await raw('page.css', 'p{color:purple}')
+  await by('刷新网页').click()
+  assert.equal(await end.evaluate((el) => getComputedStyle(el).color), 'rgb(128, 0, 128)')
+  await by('更多操作').click()
+  await page.getByRole('button', { name: /文内查找/ }).click()
+  await page.locator('.find input').first().waitFor()
+  assert.match(await page.locator('.cm-content').textContent(), /结论/)
+  await by('网页预览').click()
+  assert.equal(await end.textContent(), '结论')
+  assert.equal(await page.locator('.find').count(), 0)
+})
+
+test('HTML standalone files request only relative page assets and defer JavaScript until enabled', async (t) => {
+  const { page } = await desktop(t)
+  await page.evaluate(() => {
+    const path = '/试读/独立.htm'
+    window.testNotes = {
+      [path]:
+        '<link rel="stylesheet" href="styles/page.css">' +
+        '<p>独立页面</p><img src="../外部.png"><img src="https://example.invalid/photo.jpg">' +
+        '<script src="run.js"></script><script src="https://example.invalid/cdn.js"></script>',
+    }
+    const bridge = window.webkit.messageHandlers.znote
+    const send = bridge.postMessage
+    window.assets = []
+    bridge.postMessage = async (req) => {
+      if (req.action !== 'readHtmlAsset') return send(req)
+      window.assets.push([req.path, req.name])
+      return {
+        kind: 'text',
+        content: req.name.endsWith('css')
+          ? 'p{color:teal}'
+          : 'document.querySelector("p").textContent="交互已开启"',
+        size: 100,
+      }
+    }
+    window.dispatchEvent(new CustomEvent('znote:open', { detail: [path] }))
+  })
+  const frame = page.frameLocator('iframe[title="HTML 静态预览"]')
+  assert.equal(await frame.locator('p').evaluate((el) => getComputedStyle(el).color), 'rgb(0, 128, 128)')
+  assert.deepEqual(await page.evaluate(() => window.assets), [['/试读/独立.htm', 'styles/page.css']])
+  await page.getByRole('button', { name: /^开启交互/ }).click()
+  const live = page.frameLocator('iframe[title="HTML 交互预览"]').frameLocator('iframe[title="交互内容"]')
+  await live.getByText('交互已开启').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.assets.map(([, name]) => name)), [
+    'styles/page.css',
+    'run.js',
+    'styles/page.css',
+  ])
+})
 
 test('long notes keep the same Markdown tokens, blank lines and offsets as a single parse', () => {
   const paragraph = '中文段落 **加粗** 和 [链接](notes.md)\n\n'
@@ -1751,6 +1917,8 @@ async function desktop(t, automatic = false, blank = false) {
   await page.clock.install()
   const startup = { automatic, blank }
   await page.addInitScript(({ automatic, blank }) => {
+    // The desktop bridge belongs to the editor, never to a preview frame.
+    if (window !== window.top) return
     let workspaces = [
       '/论文/research',
       '/实验/research',

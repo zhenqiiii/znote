@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import type { EditorState } from '@codemirror/state'
 import type { ReadingPosition } from './preferences'
-import { type FileData, type Folder, errorText, isNote, noteTitle } from './files'
+import { type FileData, type Folder, errorText, isHtml, isNote, noteTitle } from './files'
 
 export type Mode = 'rich' | 'source' | 'preview'
 
@@ -12,6 +12,8 @@ export class LocalDoc {
   saved = ''
   error = ''
   mode: Mode = 'source'
+  // Never persist permission to run scripts, or carry it over to edited HTML.
+  interactive = false
   private version = ''
   private prefix = ''
   private newline = '\n'
@@ -81,7 +83,8 @@ export class LocalDoc {
     this.prefix = data.content.startsWith('\uFEFF') ? '\uFEFF' : ''
     this.newline = data.content.includes('\r\n') ? '\r\n' : '\n'
     this.content = this.saved = data.content.slice(this.prefix.length).replaceAll('\r\n', '\n')
-    if (isNote(path) && data.size < 512 * 1024) this.mode = 'rich'
+    if (isHtml(path)) this.mode = 'preview'
+    else if (isNote(path) && data.size < 512 * 1024) this.mode = 'rich'
   }
 
   // Edits are immediately dirty. Only serialize when a consumer actually needs
@@ -121,6 +124,7 @@ export class LocalDoc {
   }
 
   edit = (text: string | (() => string)) => {
+    this.interactive = false
     this.content = text
     this.revision++
     if (this.error && !this.missing && !this.pending && this.text === this.saved) this.error = ''
@@ -132,6 +136,11 @@ export class LocalDoc {
     // Capture while the current mode's styles still determine the layout.
     this.capture?.(mode)
     this.mode = mode
+    this.change()
+  }
+
+  toggleInteraction() {
+    this.interactive = !this.interactive
     this.change()
   }
 

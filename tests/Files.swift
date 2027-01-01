@@ -212,6 +212,29 @@ import Foundation
         }
     }
 
+    static func standaloneHTML(_ folder: Folder) throws {
+        let site = folder.root.appendingPathComponent("网页", isDirectory: true)
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: false)
+        let pages = ["首页.HTML", "示例.htm"].map { site.appendingPathComponent($0) }
+        for page in pages { try Data("<h1>测试</h1>".utf8).write(to: page) }
+        let css = site.appendingPathComponent("页面.css")
+        try Data("h1 { color: teal }".utf8).write(to: css)
+        try Data().write(to: folder.root.appendingPathComponent("outside.css"))
+        var notes = OpenNotes()
+        let accepted = notes.accept(pages + [css])
+        assert(accepted == pages.map(\.path))
+        var restored = OpenNotes()
+        restored.restore(accepted)
+        func asset(_ path: String) throws -> Payload {
+            try restored.perform(["action": "readHtmlAsset", "path": accepted[0], "name": path]) as! Payload
+        }
+        let content = try asset("页面.css")
+        assert(content["content"] as? String == "h1 { color: teal }")
+        expectFailure("outside HTML asset") { _ = try asset("../outside.css") }
+        expectFailure("HTML used as asset") { _ = try asset("示例.htm") }
+        expectFailure("no write access to adjacent files") { _ = try restored.resolve(css.path) }
+    }
+
     static func standaloneTitle(_ folder: Folder) throws {
         let original = folder.root.appendingPathComponent("原名.MARKDOWN")
         let content = Data("# 保留章节\r\n\r\n正文".utf8)
@@ -300,6 +323,7 @@ import Foundation
         assert(imageResult == edited)
         try fileActions(folder)
         try standaloneTitle(folder)
+        try standaloneHTML(folder)
         print("PASS: local files, Unicode, BOM, CRLF, permissions, duplicates, conflicts, move, trash guards, links, binary, hidden")
         try workspaces(folder.root)
         try updates()

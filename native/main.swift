@@ -711,6 +711,7 @@ import WebKit
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard frame.isMainFrame else { completionHandler(nil); return }
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.image]
         picker.beginSheetModal(for: window) { result in completionHandler(result == .OK ? picker.urls : nil) }
@@ -718,9 +719,16 @@ import WebKit
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let url = navigationAction.request.url
-        let allowed = url?.isFileURL == true && url?.standardizedFileURL.path == resources.appendingPathComponent("web/index.html").standardizedFileURL.path
-        decisionHandler(allowed && navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel)
+        guard let url = navigationAction.request.url, let frame = navigationAction.targetFrame else {
+            decisionHandler(.cancel)
+            return
+        }
+        let file = frame.isMainFrame ? "index.html" : "interactive.html"
+        let bundled = url.isFileURL && url.standardizedFileURL.path ==
+            resources.appendingPathComponent("web/" + file).standardizedFileURL.path
+        let address = url.absoluteString.prefix { $0 != "#" }
+        let embedded = !frame.isMainFrame && (address == "about:srcdoc" || address == "about:blank")
+        decisionHandler(bundled || embedded ? .allow : .cancel)
     }
 
     func windowDidResignKey(_ notification: Notification) { web.stopWheel() }

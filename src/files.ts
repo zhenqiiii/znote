@@ -83,6 +83,7 @@ export const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndex
 export const join = (dir: string, name: string) => (dir ? dir + '/' + name : name)
 export const ext = (path: string) => base(path).split('.').pop()?.toLowerCase() ?? ''
 export const isNote = (path: string) => /\.(md|markdown|mdown)$/i.test(path)
+export const isHtml = (path: string) => /\.html?$/i.test(path)
 export const isImage = (path: string) => /\.(jpe?g|gif|png|bmp|webp|avif)$/i.test(path)
 export const example = '旅行手记/京都散步计划.md'
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -147,6 +148,18 @@ export async function resolveImage(folder: Folder, note: string, src: string) {
   const path = relativePath(note, src)
   if (!path || !isImage(path)) return
   return readImage(folder, note, path)
+}
+
+// For standalone HTML the host resolves assets relative to the opened file's folder.
+export async function readHtmlAsset(folder: Folder, page: string, path: string) {
+  if (!external(page)) return folder.read(path)
+  if (host)
+    return (await host.postMessage({
+      action: 'readHtmlAsset',
+      token: folder.token,
+      path: page,
+      name: path,
+    })) as FileData
 }
 
 export async function readImage(folder: Folder, note: string, path: string) {

@@ -33,7 +33,9 @@ internal sealed class Desktop : WindowsFormsApplicationBase
 
 internal sealed class OpenNotes
 {
-    private static readonly string[] Extensions = [".md", ".markdown", ".mdown"];
+    private static readonly string[] Markdown = [".md", ".markdown", ".mdown"];
+    private static readonly string[] Html = [".html", ".htm"];
+    private static readonly string[] Extensions = [.. Markdown, .. Html];
     private readonly HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
     public void Restore(IEnumerable<string> stored) => paths.UnionWith(stored.Where(path =>
         Path.IsPathFullyQualified(path) && Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)));
@@ -42,15 +44,20 @@ internal sealed class OpenNotes
     // Offer Znote in "Open with". The user chooses the default application in Windows.
     public static void Register()
     {
-        const string prog = "Znote.Markdown";
+        Register("Znote.Markdown", "Markdown 笔记", Markdown);
+        Register("Znote.Html", "HTML 文档", Html);
+    }
+
+    private static void Register(string prog, string label, string[] extensions)
+    {
         try
         {
             using var classes = Registry.CurrentUser.CreateSubKey(@"Software\Classes");
             using var name = classes.CreateSubKey(prog);
-            name.SetValue("", "Markdown 笔记");
+            name.SetValue("", label);
             using var command = name.CreateSubKey(@"shell\open\command");
             command.SetValue("", $"\"{Environment.ProcessPath}\" \"%1\"");
-            foreach (var extension in Extensions)
+            foreach (var extension in extensions)
             {
                 using var choices = classes.CreateSubKey(extension + @"\OpenWithProgids");
                 choices.SetValue(prog, Array.Empty<byte>(), RegistryValueKind.None);
@@ -90,6 +97,10 @@ internal sealed class OpenNotes
             if (result is Document {Kind: "image"}) return result;
         }
         var folder = new Folder(Path.GetDirectoryName(path)!);
+        if (request.Action == "readHtmlAsset" && request.Name is string asset &&
+            Html.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) &&
+            (Folder.IsImage(asset) || Path.GetExtension(asset).ToLowerInvariant() is ".css" or ".js" or ".mjs" or ".svg"))
+            return folder.Perform(new(0, "read", asset, folder.Token));
         var local = request with { Path = Path.GetFileName(path), Token = folder.Token };
         if (request.Action == "rename" && request.Name is string name && request.Version != null)
         {

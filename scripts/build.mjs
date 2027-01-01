@@ -7,6 +7,7 @@ await buildIcons()
 const serve = process.argv.includes('--serve')
 await mkdir('dist', { recursive: true })
 await copyFile('src/index.html', 'dist/index.html')
+await copyFile('src/interactive.html', 'dist/interactive.html')
 const options = {
   entryPoints: ['src/main.tsx'],
   outfile: 'dist/app.js',

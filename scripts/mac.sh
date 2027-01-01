@@ -23,7 +23,7 @@ done
 # Don't modify the inode of a running executable.
 cp .build/Znote "$app/Contents/MacOS/Znote.new"
 mv "$app/Contents/MacOS/Znote.new" "$app/Contents/MacOS/Znote"
-cp dist/index.html dist/app.js dist/app.css dist/app.js.LEGAL.txt "$res/web/"
+cp dist/index.html dist/interactive.html dist/app.js dist/app.css dist/app.js.LEGAL.txt "$res/web/"
 cp -R samples/ "$res/samples/"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"

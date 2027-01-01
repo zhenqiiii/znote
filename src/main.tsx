@@ -36,6 +36,7 @@ import {
   duplicatePath,
   errorText,
   example,
+  isHtml,
   isNote,
   join,
   openFolder,
@@ -624,6 +625,12 @@ function App() {
     return () => clearTimeout(timer)
   }, [pendingTitle, busy, modal, prompt, images.editing])
 
+  function findInFile() {
+    if (doc?.data.kind !== 'text') return
+    if (isHtml(doc.path) && doc.mode !== 'source') doc.show('source')
+    setFind({})
+  }
+
   async function output(action: 'pdf' | 'print') {
     if (!doc || !begin()) return
     try {
@@ -668,7 +675,7 @@ function App() {
       if (key === 'w' && doc) void closeTab(doc)
       if (key === 'w' && !doc && session && session.tabs.length)
         session.rearrange(() => session.layout.collapse(session.layout.current))
-      if (key === 'f' && doc?.data.kind === 'text') setFind({})
+      if (key === 'f') findInFile()
       if ((key === 'next' || key === 'prev') && session && doc) {
         const { tabs } = session
         void navigate(tabs[(tabs.indexOf(doc) + (key === 'next' ? 1 : -1) + tabs.length) % tabs.length].path)
@@ -958,7 +965,7 @@ function App() {
                     </>
                   )}
                   {doc.data.kind === 'text' && (
-                    <button onClick={() => setFind({})}>
+                    <button onClick={findInFile}>
                       <Search />
                       文内查找<kbd>{shortcut('F')}</kbd>
                     </button>
@@ -1059,7 +1066,7 @@ function App() {
               <h2 title={rootName}>{rootName || 'Znote'}</h2>
               <p>
                 {folder?.blank
-                  ? '打开一个文件夹，或将 Markdown 文件拖到这里。'
+                  ? '打开一个文件夹，或将 Markdown、HTML 文件拖到这里。'
                   : folder
                     ? '从左侧打开一个文件，或新建 Markdown 笔记。'
                     : '选择一个文件夹来存放笔记。'}

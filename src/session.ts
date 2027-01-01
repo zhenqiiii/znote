@@ -1,5 +1,5 @@
 import { LocalDoc } from './document'
-import { base, type FileData, type Folder } from './files'
+import { base, isHtml, type FileData, type Folder } from './files'
 import { requiresPreview } from './markdown'
 import { WorkspaceLayout } from './layout'
 import { setWorkspaceState, workspaceState, type ReadingPosition } from './preferences'
@@ -212,7 +212,15 @@ export class Session {
       if (next) this.layout.select(next)
       if (this.active && this.history[this.index] !== this.active.path) this.visit(this.active)
     }
-    for (const tab of this.tabs) tab.path = rewrite(tab.path)
+    for (const tab of this.tabs) {
+      const path = rewrite(tab.path)
+      if (path !== tab.path) tab.interactive = false
+      if (tab.data.kind === 'text' && isHtml(path) !== isHtml(tab.path)) {
+        tab.mode = isHtml(path) ? 'preview' : 'source'
+        tab.source = undefined
+      }
+      tab.path = path
+    }
     for (const path of modified) {
       const tab = this.get(path)
       if (tab) await this.reload(tab)
