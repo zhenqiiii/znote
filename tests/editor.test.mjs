@@ -19,6 +19,7 @@ before(async () => {
     ['app.css', 'text/css'],
     ['index.html', 'text/html'],
     ['interactive.html', 'text/html'],
+    ['mermaid.html', 'text/html'],
   ]) {
     files.set('/' + file, [mime, await readFile('dist/' + file)])
   }
@@ -3152,6 +3153,94 @@ test('blank titles do not rename notes when the body begins with text, a list, a
   }
 })
 
+test('Enter clears text styles while Shift+Enter keeps them through a save and reopen', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '<span style="color: #316ec5">**重点**</span>')
+  await page.reload()
+  await editor.locator('strong').evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, 2)
+  })
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.insertText('继续')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('正文')
+  async function check() {
+    const paragraphs = editor.locator(':scope > p')
+    await paragraphs.nth(1).waitFor()
+    assert.equal(await paragraphs.first().locator('br').count(), 1)
+    assert.equal(
+      (await paragraphs.first().locator('[data-ink] strong').allTextContents()).join(''),
+      '重点继续',
+    )
+    assert.equal(await paragraphs.nth(1).innerHTML(), '正文')
+  }
+  await check()
+  await save()
+  await page.reload()
+  await check()
+})
+
+test('Enter resets only new typing inside styled text and in new list items', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '**前后**\n\n1. *编号*\n\n- <u>项目</u>\n\n- [x] <mark>待办</mark>')
+  await page.reload()
+  for (const selector of ['strong', 'em', 'u', 'mark']) {
+    await editor
+      .locator(selector)
+      .first()
+      .evaluate(
+        async (el, offset) => {
+          el.closest('.ProseMirror').focus()
+          const changed = new Promise((resolve) =>
+            document.addEventListener('selectionchange', () => resolve(), { once: true }),
+          )
+          getSelection().collapse(el.firstChild, offset)
+          await changed
+        },
+        selector === 'strong' ? 1 : 2,
+      )
+    if (selector === 'u') {
+      const accepted = await editor.evaluate((el) =>
+        el.dispatchEvent(
+          new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }),
+        ),
+      )
+      assert.equal(accepted, false)
+    } else await page.keyboard.press('Enter')
+    await page.keyboard.insertText('新')
+    const next = selector === 'strong' ? 'p + p' : 'li:has(' + selector + ') + li p'
+    assert.equal(await editor.locator(next).evaluate((el) => el.firstChild.nodeValue), '新')
+  }
+  assert.deepEqual(await editor.locator('strong').allTextContents(), ['前', '后'])
+  assert.equal(await editor.locator('ol li').count(), 2)
+  assert.equal(await editor.locator('ul li').count(), 4)
+})
+
+test('native line breaks keep styling and native paragraph breaks clear it after composition', async (t) => {
+  const { page, editor, raw } = await setup(t)
+  await raw(travel, '## <mark>标记</mark>')
+  await page.reload()
+  await editor.locator('mark').evaluate((el) => {
+    el.closest('.ProseMirror').focus()
+    getSelection().collapse(el.firstChild, 2)
+  })
+  const input = (inputType, isComposing = false) =>
+    editor.evaluate((el, init) => el.dispatchEvent(new InputEvent('beforeinput', init)), {
+      bubbles: true,
+      cancelable: true,
+      inputType,
+      isComposing,
+    })
+  assert.equal(await input('insertParagraph', true), true)
+  assert.equal(await input('insertLineBreak'), false)
+  await page.keyboard.insertText('补充')
+  assert.equal((await editor.locator('h2 mark').allTextContents()).join(''), '标记补充')
+  assert.equal(await input('insertParagraph'), false)
+  await page.keyboard.insertText('下一行')
+  assert.equal(await editor.locator('h2 + p').innerHTML(), '下一行')
+})
+
 test('Enter inside any heading moves the suffix into a paragraph and keeps it there after reopening', async (t) => {
   const { page, editor, raw, save } = await setup(t)
   const levels = [1, 2, 3, 4, 5, 6]
@@ -3522,6 +3611,69 @@ test('exiting between nested numbered items preserves siblings without creating 
   await page.reload()
   await editor.locator('ol li').first().waitFor()
   assert.deepEqual(await editor.locator('p').allTextContents(), ['外层', '子项', '正文', '同级', '下一节'])
+})
+
+test('Shift+Enter keeps the list item but resets typing styles in numbered, nested, bullet and task lists', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(
+    travel,
+    '1. <span style="color: #316ec5">**重点**</span>\n   1. <u>子项</u>\n\n- *项目*\n\n- [x] <mark>待办</mark>',
+  )
+  await page.reload()
+  const styles = ['strong', 'u', 'em', 'mark']
+  for (const style of styles) {
+    await editor.locator('li ' + style).evaluate(async (el) => {
+      el.closest('.ProseMirror').focus()
+      const changed = new Promise((resolve) =>
+        document.addEventListener('selectionchange', () => resolve(), { once: true }),
+      )
+      getSelection().collapse(el.firstChild, el.firstChild.length)
+      await changed
+    })
+    if (style === 'mark') {
+      await editor.evaluate((el) =>
+        el.dispatchEvent(
+          new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertLineBreak' }),
+        ),
+      )
+    } else await page.keyboard.press('Shift+Enter')
+    await page.keyboard.insertText('补充')
+  }
+  async function check() {
+    await editor.locator('li mark').first().waitFor()
+    assert.equal(await editor.locator('li').count(), 4)
+    assert.equal(await editor.locator('ol ol li').count(), 1)
+    assert.equal(await editor.locator('input[type=checkbox]').isChecked(), true)
+    assert.equal(await editor.locator('li [data-ink] strong').textContent(), '重点')
+    for (const style of styles) {
+      const line = editor.locator('li p:has(' + style + ')')
+      assert.equal(await line.locator('br').count(), 1)
+      assert.equal(await line.evaluate((el) => el.lastChild.nodeValue), '补充', style)
+    }
+  }
+  await check()
+  await save()
+  await page.reload()
+  await check()
+})
+
+test('a line break inside a styled list item preserves both halves and clears only new typing', async (t) => {
+  const { page, editor, raw, save } = await setup(t)
+  await raw(travel, '1. **前后**\n2. **甲乙**')
+  await page.reload()
+  for (const [index, key] of ['Shift+Enter', mod + 'Enter'].entries()) {
+    const line = editor.locator('li p').nth(index)
+    await line.locator('strong').evaluate((el) => {
+      el.closest('.ProseMirror').focus()
+      getSelection().collapse(el.firstChild, 1)
+    })
+    await page.keyboard.press(key)
+    await page.keyboard.insertText('补充')
+    assert.equal(await line.locator('br').evaluate((el) => el.nextSibling.nodeValue), '补充', key)
+  }
+  await save()
+  assert.deepEqual(await editor.locator('li strong').allTextContents(), ['前', '后', '甲', '乙'])
+  assert.equal(await raw(travel), '1. **前**<br>补充**后**\n2. **甲**<br>补充**乙**')
 })
 
 test('Shift+Enter stays in a numbered item and Enter continues at the same nested level', async (t) => {
@@ -3930,6 +4082,7 @@ test('printing and PDF export use an isolated, paginated preview with decoded lo
     travel,
     text +
       '\n\n|项目|值|\n|---|---|\n|入场|$2^{n+1}$|\n\n```js\nlet code = 1\n```\n\n' +
+      '```mermaid\nflowchart LR\n日出 --> 日落\n```\n\n' +
       '段落\n\n'.repeat(80),
   )
   await page.reload()
@@ -3949,7 +4102,11 @@ test('printing and PDF export use an isolated, paginated preview with decoded lo
       window.copy = null
     })
     await page.emulateMedia({ media: 'print' })
-    await page.locator('#print-note img').evaluate((el) => el.decode())
+    await page
+      .locator('#print-note img')
+      .evaluateAll((images) => Promise.all(images.map((el) => el.decode())))
+    assert.match(await diagramSVG(page.locator('#print-note .diagram img')), /日出/)
+    assert.equal(await page.locator('#print-note .diagram pre').isVisible(), false)
     assert.equal(await page.locator('#root').isVisible(), false)
     for (const el of ['h1', 'table', 'td .formula .katex', 'pre', 'mark', 'img', 'span[style]', 'ol,ul'])
       assert.ok(await page.locator('#print-note').locator(el).first().isVisible(), el)
@@ -4722,6 +4879,174 @@ test('GitHub timer restarts after an idle upload and also checks wake and exit',
   await page.waitForFunction(() => window.calls.filter((c) => c.sync?.op === 'push').length === 4)
   assert.equal(await page.evaluate(() => window.znoteClose()), true)
   assert.equal(await count('leave'), 1)
+})
+
+const weightedGraph = `graph LR
+  s((s)) -->|6| a((a))
+  s -->|2| b((b))
+  a -->|1| c((c))
+  a -->|3| b
+  b -->|3| a
+  b -->|7| c
+  b -->|4| d((d))
+  c -->|2| d
+  d -->|1| a
+  d -->|1| c`
+
+async function diagramSVG(img) {
+  await img.waitFor()
+  return img.evaluate((el) => decodeURIComponent(el.src.split(',').slice(1).join(',')))
+}
+
+test('Mermaid renders a weighted graph offline, edits its source and saves only Markdown', async (t) => {
+  const { page, editor, by, raw, save } = await setup(t)
+  assert.equal(await page.locator('.diagram-renderer').count(), 0)
+  const md = '```mermaid\n' + weightedGraph + '\n```\n\n说明'
+  await raw(travel, md)
+  await page.reload()
+  const img = editor.locator('.diagram img')
+  const svg = await diagramSVG(img)
+  assert.equal((svg.match(/class="node /g) ?? []).length, 5)
+  const weights = await img.evaluate((el) => {
+    const svg = decodeURIComponent(el.src.split(',')[1])
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    return Array.from(doc.querySelectorAll('.edgeLabel'), (label) => label.textContent.trim())
+  })
+  assert.deepEqual(weights.sort(), ['1', '1', '1', '2', '2', '3', '3', '4', '6', '7'])
+  assert.equal(await editor.locator('.diagram pre').isVisible(), false)
+  assert.equal(await page.locator('.diagram-renderer').getAttribute('sandbox'), 'allow-scripts')
+  await by('编辑 Mermaid 源码').click()
+  const code = editor.locator('pre code')
+  await code.waitFor()
+  assert.equal(await code.textContent(), weightedGraph)
+  await code.evaluate((el) => getSelection().collapse(el.firstChild, el.firstChild.length))
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('  d --> 终点')
+  await by('查看图表').click()
+  assert.match(await diagramSVG(img), /终点/)
+  await save()
+  const saved = md.replace(weightedGraph, weightedGraph + '\n  d --> 终点')
+  assert.equal(await raw(travel), saved)
+  await by('阅读预览').click()
+  assert.match(await diagramSVG(page.locator('.preview .diagram img')), /终点/)
+  await by('Markdown 源码').click()
+  await page.locator('.cm-line', { hasText: 'd --> 终点' }).waitFor()
+  await by('富文本编辑').click()
+  assert.match(await diagramSVG(img), /终点/)
+  await page.reload()
+  assert.match(await diagramSVG(img), /终点/)
+  await editor.locator('p').click()
+  await page.keyboard.insertText('补充')
+  assert.equal(await editor.locator('.diagram pre').isVisible(), false)
+  assert.ok((await editor.locator('p').textContent()).includes('补充'))
+})
+
+test('Mermaid isolates faulty diagrams, leaves ordinary code alone and follows the theme', async (t) => {
+  const { page, by, editor, raw, save } = await setup(t)
+  const md = [
+    '```mermaid\nflowchart LR\nA --> [\n```',
+    '~~~Mermaid\ngraph TD\nA[[步骤]] --> B[结果]\n~~~',
+    '```js\ngraph TD\n```',
+    '公式 $x^2$',
+  ].join('\n\n')
+  await raw(travel, md)
+  await page.reload()
+  const failed = editor.locator('.diagram[data-state=error]')
+  await failed.locator('pre').waitFor()
+  assert.match(await failed.innerText(), /Mermaid/)
+  assert.match(await failed.innerText(), /A --> \[/)
+  const img = editor.locator('.diagram[data-state=ready] img')
+  const light = await diagramSVG(img)
+  assert.match(light, /步骤/)
+  await page.locator('.top .theme-toggle').click()
+  await page.waitForFunction((old) => {
+    const img = document.querySelector('.diagram[data-state=ready] img')
+    return img && !img.src.endsWith(encodeURIComponent(old))
+  }, light)
+  assert.notEqual(await diagramSVG(img), light)
+  await save()
+  assert.equal(await raw(travel), md)
+  await by('阅读预览').click()
+  await page.locator('.preview .diagram[data-state=error] pre').waitFor()
+  assert.match(await diagramSVG(page.locator('.preview .diagram[data-state=ready] img')), /结果/)
+  assert.equal(await page.locator('.preview pre:visible').count(), 2)
+  assert.equal(await page.locator('.preview .katex').count(), 1)
+})
+
+test('inserting Mermaid allows normal code editing and Escape shows the new diagram', async (t) => {
+  const { page, by, editor } = await setup(t)
+  await newBody(page)
+  await by('插入').click()
+  await by('Mermaid 图表').click()
+  await editor.locator('.editing-diagram pre').waitFor()
+  await page.keyboard.insertText('sequenceDiagram')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('甲->>乙: 你好')
+  await page.keyboard.press('Escape')
+  assert.match(await diagramSVG(editor.locator('.diagram img')), /你好/)
+})
+
+test('pasting a single Mermaid fence into an empty paragraph keeps the caret below the diagram', async (t) => {
+  const { page, editor, by, save, raw } = await setup(t)
+  await newBody(page)
+  const paste = (text) =>
+    editor.evaluate((el, text) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', text)
+      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+    }, text)
+  const block = '```mermaid\n' + weightedGraph + '\n```'
+  await paste(block.replaceAll('\n', '\r\n'))
+  await editor.locator('.diagram img').waitFor()
+  await page.keyboard.insertText('补充说明')
+  assert.equal(await editor.locator('.diagram + p').textContent(), '补充说明')
+  await save()
+  assert.equal(await raw('旅行手记/未命名.md'), block + '\n\n补充说明')
+  await by('编辑 Mermaid 源码').click()
+  await editor.locator('.editing-diagram').waitFor()
+  await by('阅读预览').click()
+  await page.locator('.preview .diagram img').waitFor()
+  await by('富文本编辑').click()
+  await editor.locator('.diagram img').waitFor()
+  await editor.locator('p').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await paste(block + '\n\n普通文本\n\n' + block)
+  assert.match(await editor.innerText(), /普通文本/)
+  assert.equal(await editor.locator('.diagram').count(), 1)
+})
+
+test('finding text in a Mermaid diagram reveals its source only while needed', async (t) => {
+  const { page, raw, by } = await setup(t)
+  await raw(travel, '```mermaid\ngraph LR\n起点 --> 终点\n```')
+  await page.reload()
+  for (const mode of ['.ProseMirror', '.preview']) {
+    if (mode === '.preview') await by('阅读预览').click()
+    const diagram = page.locator(mode + ' .diagram')
+    await diagram.locator('img').waitFor()
+    await page.keyboard.press(mod + 'f')
+    await page.getByLabel('查找', { exact: true }).fill('终点')
+    await diagram.locator('pre').waitFor()
+    await page.keyboard.press('Escape')
+    await diagram.locator('pre').waitFor({ state: 'hidden' })
+  }
+})
+
+test('typing a Mermaid fence opens its source and leaving it renders a static diagram', async (t) => {
+  const { page, editor, save, raw } = await setup(t)
+  await newBody(page)
+  await page.keyboard.type('```mermaid')
+  await page.keyboard.press('Enter')
+  await editor.locator('.editing-diagram pre').waitFor()
+  await page.keyboard.insertText('graph LR')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('A --> B')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.insertText('继续写正文')
+  await editor.locator('.diagram img').waitFor()
+  assert.equal(await editor.locator('.diagram + p').textContent(), '继续写正文')
+  await save()
+  assert.equal(await raw('旅行手记/未命名.md'), '```mermaid\ngraph LR\nA --> B\n```\n\n继续写正文')
 })
 
 test('TeX formulas in tables and blocks render offline and survive rich editing and preview', async (t) => {

@@ -723,9 +723,10 @@ import WebKit
             decisionHandler(.cancel)
             return
         }
-        let file = frame.isMainFrame ? "index.html" : "interactive.html"
-        let bundled = url.isFileURL && url.standardizedFileURL.path ==
-            resources.appendingPathComponent("web/" + file).standardizedFileURL.path
+        let pages = frame.isMainFrame ? ["index.html"] : ["interactive.html", "mermaid.html"]
+        let bundled = url.isFileURL && pages.contains { file in
+            url.standardizedFileURL.path == resources.appendingPathComponent("web/" + file).standardizedFileURL.path
+        }
         let address = url.absoluteString.prefix { $0 != "#" }
         let embedded = !frame.isMainFrame && (address == "about:srcdoc" || address == "about:blank")
         decisionHandler(bundled || embedded ? .allow : .cancel)

@@ -27,6 +27,7 @@ internal sealed class MainWindow : Form
     private const string Origin = "https://znote.invalid/";
     private const string Home = Origin + "index.html";
     private const string Interactive = Origin + "interactive.html";
+    private const string Mermaid = Origin + "mermaid.html";
     private static readonly Assembly Resources = typeof(MainWindow).Assembly;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 
@@ -144,7 +145,7 @@ internal sealed class MainWindow : Form
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.NavigationStarting += (_, args) => args.Cancel = args.Uri != Home || ready;
             core.FrameNavigationStarting += (_, args) =>
-                args.Cancel = args.Uri.Split('#')[0] is not ("about:srcdoc" or "about:blank" or Interactive);
+                args.Cancel = args.Uri.Split('#')[0] is not ("about:srcdoc" or "about:blank" or Interactive or Mermaid);
             core.DownloadStarting += (_, args) => args.Cancel = true;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
@@ -152,7 +153,7 @@ internal sealed class MainWindow : Form
             {
                 var type = args.Request.Uri switch
                 {
-                    Home or Interactive => "text/html",
+                    Home or Interactive or Mermaid => "text/html",
                     Origin + "app.js" => "text/javascript",
                     Origin + "app.css" => "text/css",
                     _ => null

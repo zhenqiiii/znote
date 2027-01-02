@@ -1,6 +1,6 @@
 import { FindBar } from './FindBar'
 import type { FindRequest } from './search'
-import { trackPosition, type View } from './reading'
+import { restoreRichFocus, trackPosition, type View } from './reading'
 import { native, modifier, revealLabel } from './platform'
 import type { Editor } from '@tiptap/core'
 import { count, richCount, sourceCount } from './count'
@@ -205,7 +205,7 @@ export function Pane({
   useLayoutEffect(() => {
     // The editor knows the saved selection. Focusing its DOM node resets the caret.
     if (active && !wasActive.current && (resumeEditing || doc.focus)) {
-      ed.current?.view.focus()
+      restoreRichFocus(ed.current)
       source.current?.focus()
       doc.focus = false
     } else if (!active && wasActive.current && area.current?.contains(document.activeElement)) {
@@ -303,6 +303,8 @@ export function Pane({
         }
         if (current.rich) {
           const editor = current.rich
+          // Let focus-based views close before Tiptap detaches the DOM listeners.
+          editor.view.dom.blur()
           editor.unmount()
           doc.rich = { editor, text: doc.text }
           ed.current = null

@@ -4,6 +4,7 @@ import { EditorView } from '@codemirror/view'
 import type { Editor } from '@tiptap/core'
 import { literal, richHits, sourceHits, type FindRequest, type Hit } from './search'
 import { Tool } from './ui'
+import { restoreRichFocus } from './reading'
 import type { LocalDoc } from './document'
 
 type Views = { area: HTMLElement; rich?: Editor; source?: EditorView }
@@ -104,7 +105,7 @@ export function FindBar({
       if (e.key !== 'Escape' || e.isComposing || document.querySelector('dialog[open]')) return
       e.preventDefault()
       close()
-      rich?.view.focus()
+      restoreRichFocus(rich)
       source?.focus()
     }
     window.addEventListener('keydown', escape, true)
@@ -131,6 +132,8 @@ export function FindBar({
       CSS.highlights.set('current-hit', active)
       if (hit) {
         const range = ranges[current]
+        const code = range.startContainer.parentElement?.closest('.diagram pre')
+        code?.classList.add('diagram-match')
         let details = range.startContainer.parentElement?.closest('details')
         while (details) {
           details.open = true
@@ -138,6 +141,7 @@ export function FindBar({
         }
         area.scrollTop +=
           range.getBoundingClientRect().top - area.getBoundingClientRect().top - area.clientHeight / 2
+        return () => code?.classList.remove('diagram-match')
       }
     }
   }, [rich, source, hits, ranges, current, area])

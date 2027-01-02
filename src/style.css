@@ -1125,7 +1125,74 @@ main[hidden] {
   padding: 0;
   font-size: 1em;
 }
-.paper .is-editor-empty:first-child:before {
+.diagram-renderer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+  pointer-events: none;
+  border: 0;
+}
+.diagram {
+  position: relative;
+  margin: 1em 0;
+}
+.diagram-output {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  border-radius: 9px;
+  text-align: center;
+  white-space: normal;
+  font-size: 13px;
+  color: var(--muted);
+}
+.paper .diagram-output img {
+  margin: 0 auto;
+  border-radius: 0;
+  cursor: inherit;
+}
+.diagram .diagram-done,
+.diagram.editing-diagram .diagram-output,
+.diagram:not(.editing-diagram, [data-state='error'], :has(.current-hit, .diagram-match)) pre,
+.paper .diagram:not([data-state='ready']) img {
+  display: none;
+}
+.diagram[data-state='error'] .diagram-output {
+  color: var(--error);
+  text-align: left;
+}
+.diagram pre {
+  margin: 0;
+}
+.diagram.editing-diagram {
+  padding-top: 34px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.diagram.editing-diagram::before {
+  content: 'Mermaid';
+  position: absolute;
+  top: 10px;
+  left: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.diagram.editing-diagram .diagram-done {
+  display: inline-flex;
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 4px 9px;
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 13px;
+}
+.diagram.editing-diagram .diagram-done:hover {
+  background: var(--selected);
+}
+.paper .is-editor-empty:not(.diagram):first-child:before {
   content: attr(data-placeholder);
   float: left;
   height: 0;

@@ -30,6 +30,7 @@ import {
   Plus,
   Trash2,
   Eraser,
+  Workflow,
   CodeXml,
   BookOpen,
   PencilLine,
@@ -331,6 +332,16 @@ export function InsertMenu({ editor: e, image }: { editor: Editor; image: () => 
           <button onClick={() => run().toggleCodeBlock().run()}>
             <Braces />
             代码块
+          </button>
+          <button
+            onClick={() =>
+              run()
+                .insertContent({ type: 'codeBlock', attrs: { language: 'mermaid' } })
+                .run()
+            }
+          >
+            <Workflow />
+            Mermaid 图表
           </button>
           <button onClick={() => run().setHorizontalRule().run()}>
             <Minus />

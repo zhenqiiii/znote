@@ -3,6 +3,7 @@ import { Selection } from '@tiptap/pm/state'
 import { EditorView } from '@codemirror/view'
 import { NoteLexer } from './noteLexer'
 import { splitNote } from './markdown'
+import { isDiagram } from './diagrams'
 import { macHost } from './platform'
 import { isHtml } from './files'
 import type { LocalDoc, Mode } from './document'
@@ -48,6 +49,11 @@ function offsets(text: string) {
     offset += token.raw.length
   }
   return result
+}
+
+export function restoreRichFocus(editor?: Editor | null) {
+  // Restoring a saved caret inside a diagram must not open its source.
+  if (editor && !isDiagram(editor.state.selection.$head.parent)) editor.view.focus()
 }
 
 export function trackPosition(doc: LocalDoc, view: View, remember: () => void, active: boolean) {
@@ -141,7 +147,7 @@ export function trackPosition(doc: LocalDoc, view: View, remember: () => void, a
   }
   if (previous) restore()
   if (active && (doc.focus || !doc.text)) {
-    rich?.view.focus()
+    restoreRichFocus(rich)
     source?.focus()
     doc.focus = false
   }

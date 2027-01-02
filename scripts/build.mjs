@@ -30,6 +30,23 @@ const options = {
   legalComments: 'linked',
   define: { 'process.env.NODE_ENV': '"production"' },
 }
+// Keep the diagram library out of app.js. A self-contained frame also works
+// with an opaque sandbox origin when macOS loads the app from file URLs.
+const diagram = await esbuild.build({
+  entryPoints: ['src/mermaidRenderer.ts'],
+  target: options.target,
+  bundle: true,
+  minify: true,
+  legalComments: 'inline',
+  supported: { 'inline-script': false },
+  write: false,
+})
+const frame = await readFile('src/mermaid.html', 'utf8')
+await writeFile(
+  'dist/mermaid.html',
+  frame.replace('/* renderer */', () => diagram.outputFiles[0].text),
+)
+
 if (serve) {
   async function enumerate(dir = '') {
     const files = []

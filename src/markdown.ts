@@ -13,11 +13,12 @@ import { NoteLexer, noteMarkdown } from './noteLexer'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import Placeholder from '@tiptap/extension-placeholder'
-import { marked } from 'marked'
+import { Marked, marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { fillImage, isSizedImage, noteImage } from './noteImage'
 import { paletteAttributes } from './noteColors'
 import { formulaNode, previewMath } from './formulas'
+import { diagrams, isDiagram, previewDiagrams } from './diagrams'
 import type { LocalDoc } from './document'
 
 const palette = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%/+-]+\))$/i
@@ -127,12 +128,14 @@ export function splitNote(text: string) {
 
 export function requiresPreview(text: string) {
   const { body } = splitNote(text)
-  if (/^ {0,3}\[[^\]\n]+\]:|^\+\+\+$|!?(?:\[\[.+?\]\])/m.test(body)) return true
-  // The token checks below only examine images and HTML.
-  if (!body.includes('![') && !body.includes('<')) return false
+  const special = /^ {0,3}\[[^\]\n]+\]:|^\+\+\+$|\[\[.+?\]\]/m
+  const checkSyntax = special.test(body)
+  if (!checkSyntax && !body.includes('![') && !body.includes('<')) return false
   let unsupported = false
   const stack: string[] = []
   const tokens = new NoteLexer().lex(body)
+  // A Mermaid subroutine such as A[[步骤]] is code, not a wiki link.
+  if (checkSyntax && tokens.some((t) => t.type !== 'code' && special.test(t.raw))) return true
   marked.walkTokens(tokens, (item) => {
     // The WYSIWYG image node is a block. Never drop images embedded in a line.
     if (
@@ -173,8 +176,10 @@ export function requiresPreview(text: string) {
 export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
   const body = splitNote(doc.text).body
   const math = /\$|\\[([]/.test(body) ? previewMath() : undefined
-  const tokens = new NoteLexer(math?.parser.defaults).lex(body)
-  const html = math ? math.parser.parser(tokens) : marked.parser(tokens)
+  const parser = math?.parser ?? new Marked()
+  const charts = images && /mermaid/i.test(body) ? previewDiagrams(parser) : undefined
+  const tokens = new NoteLexer(parser.defaults).lex(body)
+  const html = parser.parser(tokens)
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: [
@@ -239,8 +244,9 @@ export function renderPreview(el: HTMLElement, doc: LocalDoc, images = true) {
       )
     : []
   math?.fill(fragment)
+  const rendered = charts?.(fragment, el.id === 'print-note') ?? []
   el.replaceChildren(fragment)
-  return Promise.all(ready)
+  return Promise.all([...ready, ...rendered])
 }
 
 const afterQuote = new PluginKey<boolean>('afterChineseQuote')
@@ -307,6 +313,20 @@ const chineseQuote = Extension.create({
 // Keep explicit breaks in those blocks inline, even at the start of a line.
 const noteBreak = HardBreak.extend({
   renderMarkdown: (_node, _helpers, ctx) => (ctx.level > 0 || ctx.parentType === 'heading' ? '<br>' : '  \n'),
+  addCommands() {
+    const insertBreak = this.parent?.().setHardBreak?.()
+    if (!insertBreak) return {}
+    return {
+      setHardBreak: () => (props) => {
+        const { editor, tr } = props
+        const inList = editor.isActive('listItem') || editor.isActive('taskItem')
+        if (!insertBreak(props)) return false
+        // A line break continues the current item, but new typing starts plain.
+        if (inList && props.dispatch) tr.setStoredMarks([])
+        return true
+      },
+    }
+  },
 })
 
 function breakTextBlock(editor: Editor, soft: boolean) {
@@ -328,9 +348,9 @@ function breakTextBlock(editor: Editor, soft: boolean) {
   if (!(selection instanceof TextSelection) || !$from.sameParent($to)) return false
   const heading = $from.parent.type === nodes.heading
   if (!heading && $from.parent.type !== nodes.paragraph) return false
+  if (soft) return editor.commands.setHardBreak()
 
   if ($from.depth >= 3 && $from.node(-2).type === nodes.orderedList) {
-    if (soft) return editor.commands.setHardBreak()
     if ($from.node(-1).childCount === 1 && isNodeEmpty($from.parent, { ignoreWhitespace: true })) {
       // Move the paragraph out of nested lists without creating a parent number.
       const tr = state.tr.delete($from.start(), $from.end())
@@ -344,18 +364,31 @@ function breakTextBlock(editor: Editor, soft: boolean) {
       view.dispatch(tr.scrollIntoView())
       return true
     }
-    if (!heading && $from.parent.content.size) return editor.commands.splitListItem('listItem')
-    // A heading or an empty paragraph inside a larger item still starts a new item.
-    const tr = state.tr.deleteSelection()
-    const types = [null, { type: nodes.paragraph }]
-    if (!canSplit(tr.doc, tr.selection.from, 2, types)) return false
-    view.dispatch(tr.split(tr.selection.from, 2, types).scrollIntoView())
-    return true
+    if (heading || !$from.parent.content.size) {
+      // A heading or an empty paragraph inside a larger item still starts a new item.
+      const tr = state.tr.deleteSelection()
+      const types = [null, { type: nodes.paragraph }]
+      if (!canSplit(tr.doc, tr.selection.from, 2, types)) return false
+      view.dispatch(tr.split(tr.selection.from, 2, types).setStoredMarks([]).scrollIntoView())
+      return true
+    }
   }
-  if (!soft && heading && $from.parentOffset > 0 && $to.parentOffset < $to.parent.content.size) {
-    return splitBlockAs(() => ({ type: nodes.paragraph }))(state, view.dispatch)
+
+  // Clear only the typing marks, even when the text after the split is styled.
+  // Clearing marks on the content itself would also strip the original suffix.
+  const wrapper = $from.node(-1).type
+  if (wrapper === nodes.listItem || wrapper === nodes.taskItem) {
+    return editor.commands.command(({ commands, tr }) => {
+      if (!commands.splitListItem(wrapper)) return false
+      tr.setStoredMarks([])
+      return true
+    })
   }
-  return false
+  const splitHeading = heading && $from.parentOffset > 0 && $to.parentOffset < $to.parent.content.size
+  if (!splitHeading && !state.storedMarks?.length && !$from.marks().length && !$to.nodeAfter?.marks.length)
+    return false
+  const split = splitBlockAs(() => (splitHeading ? { type: nodes.paragraph } : null))
+  return split(state, (tr) => view.dispatch(tr.setStoredMarks([])))
 }
 
 function backspaceInBlock(editor: Editor) {
@@ -468,6 +501,7 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
       chineseQuote,
       formulaNode(true),
       formulaNode(false),
+      diagrams,
       richSearch,
       inlineHTML('span'),
       inlineHTML('mark'),
@@ -498,7 +532,9 @@ export function richEditor(element: HTMLElement, doc: LocalDoc, upload: (file: F
           if (event.button !== 0 || !view.editable) return false
           const area = view.dom.parentElement
           if (!area) return false
-          if (!view.hasFocus()) {
+          // Focusing a collapsed diagram before resolving the click would expand
+          // its source and move the text under the pointer.
+          if (!view.hasFocus() && !isDiagram(view.state.selection.$head.parent)) {
             // WebKit can reveal the old caret despite preventScroll. Restore the viewport
             // before ProseMirror maps the click to a position in the document.
             const { scrollTop, scrollLeft } = area
